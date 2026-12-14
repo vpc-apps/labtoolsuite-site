@@ -1,0 +1,79 @@
+/* Lab QC – sign-up, log-in and reset-password pages. Builds on app.css (same tokens, buttons and inputs). */
+.au{min-height:100vh;display:grid;grid-template-columns:minmax(360px,44%) 1fr;background:var(--bg)}
+.au-brand{position:relative;overflow:hidden;color:#fff;padding:36px 48px;display:flex;flex-direction:column;gap:28px;
+  background:radial-gradient(120% 80% at 0% 0%,#139084 0%,rgba(19,144,132,0) 60%),linear-gradient(150deg,#0F766E 0%,#0B5F59 45%,#3B2A8F 100%)}
+.au-brand::after{content:"";position:absolute;right:-120px;bottom:-120px;width:360px;height:360px;border-radius:50%;border:44px solid rgba(255,255,255,.06)}
+.au-brand .logo{color:#fff}
+.au-brand .logo small{color:rgba(255,255,255,.75)}
+.au-brand h2{font-size:34px;line-height:1.15;letter-spacing:-.025em;margin-top:auto;max-width:440px}
+.au-brand h2 em{font-style:normal;color:#FFD48A}
+.au-brand p.lead{color:rgba(255,255,255,.86);font-size:16.5px;max-width:430px}
+.au-brand ul{display:flex;flex-direction:column;gap:12px;max-width:430px}
+.au-brand li{display:flex;gap:12px;align-items:flex-start;font-size:15px;color:rgba(255,255,255,.94)}
+.au-brand li .ck{width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;flex:none}
+.au-brand li .ck svg{width:15px;height:15px;stroke:#fff;stroke-width:3;fill:none}
+.au-brand .mini{margin-top:auto;font-size:13px;color:rgba(255,255,255,.7)}
+.au-chart{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:14px 16px;max-width:430px}
+.au-chart svg{display:block;width:100%;height:auto}
+.au-chart .cap{display:flex;justify-content:space-between;font-size:12.5px;color:rgba(255,255,255,.8);margin-bottom:6px}
+.au-chart .cap b{color:#fff}
+
+.au-main{display:flex;flex-direction:column;min-width:0}
+.au-top{display:flex;justify-content:flex-end;align-items:center;gap:14px;padding:18px 28px;font-size:14px;color:var(--mut)}
+.au-top a{color:var(--teal);font-weight:600}
+.au-top .logo{display:none}
+.au-in{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 24px 48px}
+.au-card{width:100%;max-width:440px}
+.au-card h1{font-size:28px;letter-spacing:-.02em;line-height:1.2}
+.au-card .sub{color:var(--mut);margin:6px 0 22px}
+.au-form{display:flex;flex-direction:column;gap:16px}
+.au-form .field>label{display:flex;justify-content:space-between;align-items:baseline}
+.au-form .field>label a{font-size:13.5px;color:var(--teal);font-weight:600}
+.pw{position:relative}
+.pw .inp{padding-right:92px}
+.pw .show{position:absolute;right:6px;top:6px;height:36px;padding:0 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--teal);display:inline-flex;align-items:center;gap:6px}
+.pw .show:hover{background:var(--teal-t)}
+.pw .show svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.meter{display:flex;gap:5px;margin-top:2px}
+.meter i{flex:1;height:5px;border-radius:4px;background:#E3E8EF;transition:background .2s}
+.meter[data-s="1"] i:nth-child(-n+1){background:#B42318}
+.meter[data-s="2"] i:nth-child(-n+2){background:#E39A1D}
+.meter[data-s="3"] i:nth-child(-n+3){background:#0B5CAD}
+.meter[data-s="4"] i{background:#0F766E}
+.pwhint{font-size:13px;color:var(--mut);min-height:19px}
+.pwhint b{color:var(--ink)}
+.tickrow{display:flex;gap:12px;align-items:flex-start;font-size:14.5px;line-height:1.45;cursor:pointer;padding:2px 0}
+.tickrow input{width:22px;height:22px;margin-top:1px;accent-color:var(--teal);flex:none;cursor:pointer}
+.tickrow a{color:var(--teal);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.tickrow.bad{color:var(--stop)}
+.au-or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:13px;margin:4px 0}
+.au-or::before,.au-or::after{content:"";flex:1;height:1px;background:var(--line)}
+.btn.google{background:#fff;color:#1F1F1F;border-color:var(--line);box-shadow:var(--sh1);gap:12px}
+.btn.google:hover{border-color:var(--inp);background:#FAFBFC}
+.btn.google svg{width:20px;height:20px}
+.au-alt{margin-top:22px;text-align:center;font-size:14.5px;color:var(--mut)}
+.au-alt a{color:var(--teal);font-weight:600}
+.au-fine{margin-top:14px;font-size:12.5px;color:var(--mut);text-align:center}
+.au-fine a{color:var(--mut);text-decoration:underline}
+.au-err{display:none}
+.au-err.show{display:flex}
+.au-done{display:none;flex-direction:column;gap:14px}
+.au-done.show{display:flex}
+.au-done .big{width:56px;height:56px;border-radius:16px;background:var(--teal-t);color:var(--teal);display:flex;align-items:center;justify-content:center}
+.au-done .big svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn .spin{width:18px;height:18px;border-radius:50%;border:2.5px solid rgba(255,255,255,.45);border-top-color:#fff;animation:auspin .8s linear infinite;display:none}
+.btn.busy .spin{display:inline-block}
+.btn.google .spin{border-color:#D0D7E2;border-top-color:var(--teal)}
+@keyframes auspin{to{transform:rotate(360deg)}}
+.emu-tag{position:fixed;right:12px;bottom:12px;z-index:5;background:#FFF4DB;color:#8A4B00;border:1px solid #F3D9A4;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+
+@media (max-width:900px){
+  .au{grid-template-columns:1fr}
+  .au-brand{display:none}
+  .au-top{justify-content:space-between;padding:14px 18px;background:#fff;border-bottom:1px solid var(--line2)}
+  .au-top .logo{display:flex}
+  .au-top .back{display:none}
+  .au-in{align-items:flex-start;padding:26px 18px 40px}
+  .au-card h1{font-size:25px}
+}
+@media (prefers-reduced-motion:reduce){.btn .spin{animation:none}}

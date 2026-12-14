@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reset your password · Lab QC · Lab Tool Suite</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0F766E">
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app/css/app.css">
+<link rel="stylesheet" href="/app/css/auth.css">
+</head>
+<body data-page="reset">
+<div class="au">
+  <aside class="au-brand" aria-hidden="true">
+    <span class="logo"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#fff" fill-opacity=".16"/><path d="M7 21.5h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26.5" cy="9" r="3" fill="#F5A524"/></svg><span>Lab Tool Suite<small>Lab QC</small></span></span>
+    <h2>Forgot your password? <em>It happens.</em></h2>
+    <p class="lead">We will email you a link to choose a new one. Your lab and its QC records stay exactly as they are.</p>
+    <p class="mini">Lab Tool Suite is a VPC Apps product · Not a medical device</p>
+  </aside>
+  <main class="au-main">
+    <div class="au-top"><a class="logo" href="/" aria-label="Lab Tool Suite home"><svg width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#0F766E"/><path d="M7 21.5h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26.5" cy="9" r="3" fill="#F5A524"/></svg><span>Lab Tool Suite</span></a><span class="back"><a href="/qc/">← Lab QC</a></span><span><a href="/login/">Back to log in</a></span></div>
+    <div class="au-in"><div class="au-card">
+      <div id="ask">
+        <h1>Reset your password</h1>
+        <p class="sub">Enter the email you use for Lab QC.</p>
+        <div class="note stop au-err" role="alert" id="err"></div>
+        <form class="au-form" id="form" novalidate>
+          <div class="field"><label for="email">Email</label><input class="inp" id="email" name="email" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourlab.com"></div>
+          <button class="btn pri lg block" id="submit" type="submit"><span class="spin" aria-hidden="true"></span><span>Email me a reset link</span></button>
+        </form>
+        <p class="au-alt">Remembered it? <a href="/login/">Log in</a></p>
+        <p class="au-fine">Signed up with Google? You do not need a password: use “Continue with Google” on the log-in page.</p>
+      </div>
+      <div class="au-done" id="done" role="status">
+        <div class="big"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></div>
+        <h1>Check your email</h1>
+        <p class="sub" id="doneText">If an account exists for that address, we have sent a link to reset the password. It can take a minute; check the spam folder too.</p>
+        <a class="btn pri lg block" href="/login/">Back to log in</a>
+        <button class="btn ghost" type="button" id="again">Use a different email</button>
+      </div>
+    </div></div>
+  </main>
+</div>
+<noscript><p style="padding:24px">Resetting a password needs JavaScript. Please enable it in your browser.</p></noscript>
+<script type="module" src="/app/js/auth_page.js"></script>
+</body>
+</html>

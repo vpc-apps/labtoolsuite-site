@@ -1,0 +1,7 @@
+# Cloudflare Pages redirects for labtoolsuite.com
+# The old beta app moved to /app/ (its browser data is offered for import there).
+/qc/app/* /app/ 301
+/qc/app /app/ 301
+# Old legal page addresses
+/privacy.html /legal/privacy/ 301
+/terms.html /legal/terms/ 301

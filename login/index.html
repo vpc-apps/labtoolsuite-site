@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Log in · Lab QC · Lab Tool Suite</title>
+<meta name="description" content="Log in to Lab QC, daily internal quality control for laboratories.">
+<link rel="canonical" href="https://labtoolsuite.com/login/">
+<meta name="theme-color" content="#0F766E">
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app/css/app.css">
+<link rel="stylesheet" href="/app/css/auth.css">
+</head>
+<body data-page="login">
+<div class="au">
+  <aside class="au-brand" aria-hidden="true">
+    <span class="logo"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#fff" fill-opacity=".16"/><path d="M7 21.5h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26.5" cy="9" r="3" fill="#F5A524"/></svg><span>Lab Tool Suite<small>Lab QC</small></span></span>
+    <h2>Welcome back.<br>Today’s QC is <em>waiting</em>.</h2>
+    <p class="lead">See what is due, enter results and get a plain answer for every run.</p>
+    <div class="au-chart"><div class="cap"><span><b>Today</b> · 5 of 8 done</span><span>1 Warning</span></div>
+      <svg viewBox="0 0 300 92"><g font-family="Inter,system-ui,sans-serif" font-size="12" fill="#fff"><rect x="0" y="2" width="300" height="26" rx="8" fill="#fff" fill-opacity=".1"/><circle cx="16" cy="15" r="6" fill="#8EC5FF"/><text x="30" y="19">Glucose · Pass</text><rect x="0" y="34" width="300" height="26" rx="8" fill="#fff" fill-opacity=".1"/><circle cx="16" cy="47" r="6" fill="#FFD48A"/><text x="30" y="51">Urea · Warning (1-2s)</text><rect x="0" y="66" width="300" height="26" rx="8" fill="#fff" fill-opacity=".1"/><circle cx="16" cy="79" r="6" fill="none" stroke="#fff" stroke-width="2"/><text x="30" y="83">Creatinine · Due</text></g></svg></div>
+    <ul>
+      <li><span class="ck"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span>Works on the bench PC and on your phone</span></li>
+      <li><span class="ck"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span>Keeps working offline and syncs when you are back online</span></li>
+    </ul>
+    <p class="mini">Lab Tool Suite is a VPC Apps product · Not a medical device</p>
+  </aside>
+  <main class="au-main">
+    <div class="au-top"><a class="logo" href="/" aria-label="Lab Tool Suite home"><svg width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#0F766E"/><path d="M7 21.5h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26.5" cy="9" r="3" fill="#F5A524"/></svg><span>Lab Tool Suite</span></a><span class="back"><a href="/qc/">← Lab QC</a></span><span>New here? <a href="/signup/" data-keep-next>Create a free account</a></span></div>
+    <div class="au-in"><div class="au-card">
+      <h1>Log in to Lab QC</h1>
+      <p class="sub" id="sub">Use the email and password you signed up with.</p>
+      <div class="note info au-err" role="status" id="info"></div>
+      <div class="note stop au-err" role="alert" id="err"></div>
+      <form class="au-form" id="form" novalidate>
+        <div class="field"><label for="email">Email</label><input class="inp" id="email" name="email" type="email" autocomplete="username" inputmode="email" required placeholder="you@yourlab.com"></div>
+        <div class="field"><label for="password">Password <a href="/reset-password/" id="forgot">Forgot password?</a></label>
+          <div class="pw"><input class="inp" id="password" name="password" type="password" autocomplete="current-password" required><button type="button" class="show" data-show aria-controls="password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Show</span></button></div></div>
+        <button class="btn pri lg block" id="submit" type="submit"><span class="spin" aria-hidden="true"></span><span>Log in</span></button>
+      </form>
+      <div class="au-or">or</div>
+      <button class="btn google lg block" id="google" type="button"><span class="spin" aria-hidden="true"></span><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.8c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.8c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg><span>Continue with Google</span></button>
+      <p class="au-alt">New to Lab QC? <a href="/signup/" data-keep-next>Create a free account</a> · <a href="/app/?sample=1">Try the sample lab</a></p>
+      <p class="au-fine">By continuing with Google you agree to the <a href="/legal/terms/">Terms</a> and the <a href="/legal/privacy/">Privacy policy</a>.</p>
+    </div></div>
+  </main>
+</div>
+<noscript><p style="padding:24px">Logging in needs JavaScript. Please enable it in your browser.</p></noscript>
+<script type="module" src="/app/js/auth_page.js"></script>
+</body>
+</html>
