@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Free Levey-Jennings chart maker with Westgard-style rule check | Lab Tool Suite</title>
+<link rel="canonical" href="https://labtoolsuite.com/levey-jennings-chart/">
+<meta name="description" content="Paste your QC results and get a Levey-Jennings chart with ±1/2/3 SD limits and multirule (1-3s, 2-2s, R-4s, 4-1s, 10x) checks instantly. Free, no sign-up, runs in your browser.">
+<link rel="stylesheet" href="../css/style.css">
+</head><body>
+<header class="top"><div class="bar"><a class="brand" href="../"><span class="dot"></span>Lab Tool Suite</a><nav class="tabs" style="margin-left:auto"><a class="btn sm" href="../qc/app/">Open the full app</a></nav></div></header>
+<main>
+  <h1>Free Levey-Jennings chart maker</h1>
+  <p class="mut">Paste your control results (one per line, or separated by commas). Enter the target mean and SD, or leave them empty to calculate them from your data. Nothing is uploaded.</p>
+  <div class="card noprint"><div class="row">
+    <div style="flex:2 1 320px"><label>Control results</label><textarea id="vals" placeholder="98.1&#10;96.4&#10;101.2&#10;...">96.1, 94.8, 97.2, 95.5, 93.9, 96.8, 98.9, 95.1, 94.2, 97.7, 101.8, 95.6, 96.2, 99.3, 99.9, 100.4, 100.9, 94.7, 95.0, 103.4</textarea></div>
+    <div><label>Target mean (optional)</label><input id="mean" value="96" inputmode="decimal"><label>Target SD (optional)</label><input id="sd" value="2" inputmode="decimal"><label>Unit</label><input id="unit" value="mg/dL"><label>Title</label><input id="title" value="Glucose – Level 1"></div></div>
+    <p><button class="btn" id="go">Draw chart and check rules</button> <button class="btn sec" onclick="window.print()">Print / save PDF</button></p></div>
+  <div id="out"></div>
+  <div class="card"><h2>What the rules mean</h2><table class="t"><tr><th>Rule</th><th>Type</th><th>Meaning</th></tr><tbody id="rules"></tbody></table>
+  <p class="small mut">Need daily entry, several tests and levels, a corrective-action log and an audit-ready monthly PDF? <a href="../qc/app/">Open Lab QC</a> (free during beta).</p></div>
+</main>
+<footer>Free tool from <a href="../">Lab Tool Suite</a> · a VPC Apps product · results are for QC review support; your laboratory remains responsible for QC decisions.</footer>
+<script src="../js/qc.js"></script><script src="../js/ljchart.js"></script>
+<script>
+(function(){
+  const $=s=>document.querySelector(s), num=v=>v===''?NaN:Number(String(v).replace(',','.'));
+  $('#rules').innerHTML=QC.DEFAULT_RULES.map(r=>`<tr><td><b>${QC.RULES[r].label}</b></td><td>${QC.RULES[r].kind}</td><td>${QC.RULES[r].text}</td></tr>`).join('');
+  function go(){
+    const vals=$('#vals').value.split(/[\s,;]+/).map(num).filter(isFinite);
+    if(vals.length<2){$('#out').innerHTML='<div class="warnbox">Enter at least 2 results.</div>';return;}
+    const st=QC.stats(vals); let m=num($('#mean').value), sd=num($('#sd').value), note='';
+    if(!isFinite(m)||!isFinite(sd)||sd<=0){m=st.mean;sd=st.sd;note='Target mean and SD were calculated from your data (sample SD). For routine QC, set targets from at least 20 results collected before.';}
+    const ev=QC.evaluate(vals.map((v,i)=>({run:'R'+String(i+1).padStart(4,'0'),level:'L',value:v,mean:m,sd})));
+    const pts=ev.points.map((p,i)=>({label:String(i+1),value:p.value,z:p.z,status:p.status,rules:p.flags.map(f=>QC.RULES[f.rule].label)}));
+    const rej=ev.points.filter(p=>p.status==='reject').length, warn=ev.points.filter(p=>p.status==='warning').length;
+    $('#out').innerHTML=`<div class="card"><div class="grid g4" style="margin-bottom:10px">
+      <div class="kpi"><b>${st.n}</b><span>results</span></div><div class="kpi"><b>${LJChart.fmt(st.mean)}</b><span>observed mean</span></div>
+      <div class="kpi"><b>${st.cv.toFixed(2)}%</b><span>observed CV</span></div><div class="kpi"><b style="color:${rej?'var(--bad)':'inherit'}">${rej}</b><span>rejects (${warn} warnings)</span></div></div>
+      ${note?`<p class="small mut">${note}</p>`:''}<div class="chartbox">${LJChart.render(pts,{mean:m,sd,unit:$('#unit').value,title:$('#title').value})}</div>
+      <table class="t" style="margin-top:10px"><tr><th>#</th><th class="num">Value</th><th class="num">z</th><th>Status</th><th>Rules</th></tr>
+      ${ev.points.map((p,i)=>`<tr><td>${i+1}</td><td class="num">${LJChart.fmt(p.value)}</td><td class="num">${p.z.toFixed(2)}</td><td><span class="badge b-${p.status}">${p.status.toUpperCase()}</span></td><td>${p.flags.map(f=>QC.RULES[f.rule].label).join(', ')||'–'}</td></tr>`).join('')}</table></div>`;
+  }
+  const HELP={'Control results':'Your QC values for ONE control level, in run order (oldest first). One per line or separated by commas.','Target mean (optional)':'The expected value for this control level. Leave empty to calculate it from the data you pasted.','Target SD (optional)':'Expected standard deviation (must be > 0). Leave empty to calculate it from your data.','Unit':'Reporting unit shown on the chart, e.g. mg/dL.','Title':'Chart title, e.g. "Glucose – Level 1".'};
+  document.querySelectorAll('label').forEach(l=>{const k=l.textContent.trim();if(!HELP[k])return;const b=document.createElement('button');b.type='button';b.className='hi';b.textContent='i';b.title=HELP[k];b.onclick=e=>{e.preventDefault();const n=b.nextElementSibling;if(n&&n.classList.contains('tip')){n.remove();return;}const t=document.createElement('span');t.className='tip';t.textContent=HELP[k];b.after(t);};l.appendChild(b);});
+  $('#go').onclick=go; go();
+})();
+</script>
+</body></html>
