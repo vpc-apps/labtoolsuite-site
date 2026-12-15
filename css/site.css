@@ -512,6 +512,41 @@ ul.plain{list-style:none}
 .tool .save{display:flex;gap:16px;align-items:center;justify-content:space-between;background:linear-gradient(120deg,#F1EBFE,#E8F4F2);border:1px solid #CFE7E3;border-radius:var(--r);padding:16px 20px;margin-top:20px}
 .tool .save p{font-size:15px;color:var(--ink)}
 
+.prose .t{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0 4px}.prose .t th,.prose .t td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line2)}.prose .t thead th{font-size:13px;color:var(--mut);background:#FBFCFE}.prose .t tbody td:first-child{width:30%}.prose .tscroll{overflow-x:auto}
+/* ---------- free tools: QC failed helper + printable IQC forms ---------- */
+.qf-steps{list-style:none;display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:0}
+.qf-steps li{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;background:#fff;border:1px solid var(--line2);font-size:14px;color:var(--mut)}
+.qf-steps li span{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#EEF1F6;font-weight:700;font-size:12.5px}
+.qf-steps li.on{border-color:var(--teal);color:var(--ink);font-weight:600}.qf-steps li.on span{background:var(--teal);color:#fff}
+.qf-steps li.done span{background:#E8F4F2;color:var(--teal)}
+.tool .qf-card{padding:24px}.tool .qf-card h2{font-size:22px;margin-bottom:8px}
+.qf-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin:14px 0}
+.qf-opt{display:grid!important;grid-template-columns:22px 1fr;gap:2px 10px;align-items:start!important;border:1.5px solid var(--line2);border-radius:12px;padding:12px 14px!important;margin:0!important;cursor:pointer;font-weight:400!important}
+.qf-opt:has(input:checked){border-color:var(--teal);background:#F3FAF9}
+.qf-opt input{width:18px!important;height:18px!important;margin:2px 0 0;grid-row:span 2;accent-color:var(--teal)}
+.qf-opt b{font-size:15px}.qf-opt span{grid-column:2;font-size:13.5px;color:var(--mut);line-height:1.45}
+.qf-kind{border-radius:12px;padding:14px 16px;margin:14px 0;background:#EEF3F9}.qf-kind b{display:block;margin-bottom:4px}.qf-kind p{font-size:14.5px;margin:0}
+.qf-kind.random,.qf-kind.stop{background:var(--stop-t)}.qf-kind.random b,.qf-kind.stop b{color:var(--stop)}
+.qf-kind.systematic{background:#F1EBFE}.qf-kind.systematic b{color:#5B21B6}
+.qf-kind.warning{background:var(--warn-t)}.qf-kind.warning b{color:var(--warn)}
+.qf-tip{background:var(--warn-t);border-radius:10px;padding:12px 14px;font-size:14.5px}
+.qf-list{padding-left:20px;line-height:1.7;margin:10px 0}
+.tool .qf-lab{margin-top:16px}
+.tool .qf-card textarea{min-height:90px}
+.qf-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 16px;margin-bottom:16px}
+.qf-rt th{width:34%;background:#FBFCFE}
+.frm{margin-bottom:28px}.frm h2{font-size:20px;margin-bottom:4px}
+.frm-t{min-width:760px}.frm-v{min-width:0}
+.frm-t th{font-size:12px!important;white-space:normal}.frm-t td{height:30px;border:1px solid var(--line2)!important}
+.frm-v th{width:36%;font-size:13px!important}.frm-v td{height:42px}
+@media print{
+  .qf-steps,.qf-form{display:none!important}
+  .tool .qf-card{border:0;padding:0}
+  .frm{break-after:page}.frm-t{font-size:10pt;min-width:0}
+  .tool .tscroll{overflow:visible}
+  .phead .lead,.phead .meta,.crumbs{display:none}
+}
+
 /* ---------- print ---------- */
 @media print{
   .ph,.foot,.noprint,.final,.cta-card,.toc,.skip{display:none!important}
