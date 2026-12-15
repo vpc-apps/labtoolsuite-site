@@ -429,13 +429,14 @@ export class FirestoreStore {
     this.c.members[this.uid] = Object.assign({}, this.c.members[this.uid], patch);
     await this._track(this.fs.updateDoc(this._sub('members', this.uid), patch), 'save my name');
   }
-  /** Leave the lab (not the owner): my pointer first, then my membership. The lab and its data stay. */
+  /** Leave the lab (not the owner): my membership first, then my pointer, so a refused leave never loses the pointer. */
   async leaveLab() {
     this._needOnline();
     const fs = this.fs;
-    await fs.deleteDoc(fs.doc(this.db, 'users', this.uid));
+    if (!this.ownerUid || this.ownerUid === this.uid) throw new Error('The person who created the lab cannot leave it');
     this.close();
     await fs.deleteDoc(this._sub('members', this.uid));
+    await fs.deleteDoc(fs.doc(this.db, 'users', this.uid));
     this._reset(); this.labId = null;
   }
 
@@ -535,8 +536,10 @@ export class FirestoreStore {
           for (const r of refs.slice(i, i + BATCH)) b.delete(r);
           await b.commit(); done += Math.min(BATCH, refs.length - i); p(done, refs.length + 2);
         }
-        await fs.deleteDoc(this._sub('members', this.uid)); p(++done, refs.length + 2);
-        await fs.deleteDoc(this._lab()); p(++done, refs.length + 2);
+        // my membership and the lab document together (rules: !existsAfter), so a stopped deletion can always resume
+        const last = fs.writeBatch(this.db);
+        last.delete(this._sub('members', this.uid)); last.delete(this._lab());
+        await last.commit(); done += 2; p(done, refs.length + 2);
       }
     }
     await fs.deleteDoc(fs.doc(this.db, 'users', this.uid));

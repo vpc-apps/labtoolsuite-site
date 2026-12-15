@@ -62,6 +62,7 @@ export async function deleteAccountFlow(downloadBackup) {
   const lab = R.lab || {}, n = R.db.checks.filter(c => !c.deleted).length;
   const pwUser = isPasswordUser();
   // Only the owner deletes the lab; any other member leaves it (their sign-in is deleted, the lab stays).
+  if (R.home && R.home.labId && !R.home.ownerUid) { toast('Could not check who created this lab yet. Wait a moment and try again.', 'err', 6000); return; }
   const owner = !R.home || !R.home.labId || R.home.ownerUid === R.home.uid;
   const body = (owner ? `<p style="margin-bottom:10px">This permanently deletes:</p>
     <ul class="dl-list"><li>${I('flask', 'sm')}<span>Your lab <b>${esc(lab.name || '')}</b>: ${plural(R.db.tests.length, 'test')}, ${plural(n, 'QC check')}, fixes, targets, settings and the audit log</span></li>
