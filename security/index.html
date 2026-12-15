@@ -44,12 +44,13 @@
 <ul><li><strong>Encrypted in transit:</strong> every page and every data request uses HTTPS (TLS).</li>
 <li><strong>Encrypted at rest:</strong> Google Cloud encrypts stored data by default.</li>
 <li><strong>Only your lab's members:</strong> database security rules allow a signed-in user to read or write a lab's data only if they are a member of that lab, with their role (technician, supervisor, admin) controlling what they can change.</li>
-<li><strong>Records that cannot be quietly changed:</strong> edits need a reason and keep the old value; the audit log is insert-only and stamped with the server time; a signed month is locked – later changes are still saved but kept as amendments with their reason, and only an admin can unlock it, again with a reason. Signing and unlocking ask you to log in again.</li>
+<li><strong>A record of every change:</strong> in the app, edits need a reason and keep the old value, and a signed month is locked – later changes are still saved but kept as amendments with their reason; only an admin can unlock a month, again with a reason. Signing and unlocking ask you to log in again.</li>
+<li><strong>What the server itself enforces:</strong> the audit log is insert-only (entries cannot be edited or deleted) and every entry is stamped with the signed-in account and the server time; a signed review cannot be changed except by an admin unlock; only the person who created a lab can delete it. Today the reason-and-amendment rules for QC values are enforced by the app; moving them to the server is on our list.</li>
 <li><strong>Least access on our side:</strong> we do not look at lab data unless you ask us to help with a support question, and only for that question.</li></ul>
 
 <h2 id="control">You stay in control</h2>
 <ul><li><strong>Export</strong> everything as CSV or PDF at any time, on every plan.</li>
-<li><strong>Delete</strong> your lab and its data in Settings → Account → "Delete account and lab data": the lab, all its records, the audit log, your membership and your sign-in are deleted at once. We keep no separate backup copies today; if we switch on scheduled backups, we will publish how long they are kept here first.</li>
+<li><strong>Delete</strong> your lab and its data in Settings → Account → "Delete account and lab data" (the person who created the lab; other staff can only leave it): the lab, all its records, the audit log, your membership and your sign-in are deleted at once. We keep no separate backup copies today; if we switch on scheduled backups, we will publish how long they are kept here first.</li>
 <li><strong>If we ever close the service</strong>, we will give at least 60 days' notice so you can export everything first.</li>
 <li><strong>Leave any time:</strong> if you stop paying, your lab moves to Free; your data stays readable and exportable.</li></ul>
 

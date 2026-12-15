@@ -47,6 +47,8 @@ export function render(main, params, ctx) {
 }
 
 /* ---------- account (cloud) ---------- */
+// Only the person who created the lab can delete it (security review C1); everyone else can only leave.
+const isLabOwner = () => !!(R.home && R.home.uid && R.home.ownerUid === R.home.uid);
 function account(body, ctx) {
   if (!R.cloud) {
     body.innerHTML = `<div class="card set-card"><h2>Save your own lab</h2><p class="help">You are looking at the sample lab without an account. Create a free account to set up your own lab: it is saved in your account and works on the bench PC and your phone, even offline.</p>
@@ -67,8 +69,11 @@ function account(body, ctx) {
       ${u.providers.includes('password') ? `<p class="help" style="margin-top:12px">Forgot your password or want a new one? <a class="linkbtn" href="/reset-password/?email=${encodeURIComponent(u.email || '')}">Reset it by email</a></p>` : ''}</div>
     <div class="card set-card"><h2>Sign out</h2><p class="help">On a shared bench PC, sign out when you finish. Your lab stays in your account; this browser's offline copy is removed.</p>
       <button class="btn sec" id="signOut">${I('logout', 'sm')}Sign out</button></div>
-    <div class="card set-card danger-zone"><h2>Delete account and lab data</h2><p class="help">Deletes your account and your lab <b>${esc(R.lab ? R.lab.name : '')}</b> with all its tests, QC results, fixes and audit log. This cannot be undone; download a backup first.</p>
-      <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Delete account and lab data</button></div>`;
+    ${isLabOwner() || !R.home || !R.home.labId
+    ? `<div class="card set-card danger-zone"><h2>Delete account and lab data</h2><p class="help">Deletes your account and your lab <b>${esc(R.lab ? R.lab.name : '')}</b> with all its tests, QC results, fixes and audit log. This cannot be undone; download a backup first.</p>
+      <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Delete account and lab data</button></div>`
+    : `<div class="card set-card danger-zone"><h2>Leave this lab and delete my account</h2><p class="help">Deletes your sign-in and removes you from <b>${esc(R.lab ? R.lab.name : '')}</b>. The lab and all its records stay with the person who created it; only they can delete the lab.</p>
+      <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Leave this lab and delete my account</button></div>`}`;
   $('#signOut', body).onclick = () => signOutFlow();
   $('#delAcct', body).onclick = () => deleteAccountFlow(downloadBackup);
 }

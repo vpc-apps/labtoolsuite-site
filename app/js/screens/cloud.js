@@ -61,18 +61,21 @@ async function clearLocalCache() {
 export async function deleteAccountFlow(downloadBackup) {
   const lab = R.lab || {}, n = R.db.checks.filter(c => !c.deleted).length;
   const pwUser = isPasswordUser();
-  const body = `<p style="margin-bottom:10px">This permanently deletes:</p>
+  // Only the owner deletes the lab; any other member leaves it (their sign-in is deleted, the lab stays).
+  const owner = !R.home || !R.home.labId || R.home.ownerUid === R.home.uid;
+  const body = (owner ? `<p style="margin-bottom:10px">This permanently deletes:</p>
     <ul class="dl-list"><li>${I('flask', 'sm')}<span>Your lab <b>${esc(lab.name || '')}</b>: ${plural(R.db.tests.length, 'test')}, ${plural(n, 'QC check')}, fixes, targets, settings and the audit log</span></li>
       <li>${I('user', 'sm')}<span>Your account <b>${esc(R.user.email)}</b> and your sign-in</span></li></ul>
     <div class="note warn" style="margin:12px 0">${I('triangle')}<span>This cannot be undone. Download a backup first if you may need these records (for example for an assessment).</span></div>
-    <button type="button" class="btn sec sm" id="delBackup">${I('download', 'sm')}Download a backup first</button>
-    <div class="field" style="margin-top:16px"><label for="delType">Type <b>DELETE</b> to confirm</label><input class="inp" id="delType" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+    <button type="button" class="btn sec sm" id="delBackup">${I('download', 'sm')}Download a backup first</button>`
+    : `<p style="margin-bottom:10px">This permanently deletes your account <b>${esc(R.user.email)}</b> and your sign-in, and removes you from <b>${esc(lab.name || '')}</b>.</p>
+    <div class="note grey" style="margin:12px 0">${I('flask')}<span>The lab and all its records stay. Only the person who created the lab can delete it.</span></div>`) + `<div class="field" style="margin-top:16px"><label for="delType">Type <b>DELETE</b> to confirm</label><input class="inp" id="delType" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
     ${pwUser ? `<div class="field" style="margin-top:12px"><label for="delPw">Your password</label><input class="inp" id="delPw" type="password" autocomplete="current-password"></div>` : `<p class="help" style="margin-top:10px">You will be asked to confirm your Google account once more.</p>`}
     <p class="help" id="delErr" style="color:var(--stop);margin-top:8px" hidden></p>`;
   const v = await openModal({
-    title: 'Delete your account and lab data?', body, wide: true,
-    actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Delete everything', cls: 'danger', value: 'ok', id: 'delGo' }],
-    onOpen: el => { el.querySelector('#delBackup').onclick = () => downloadBackup(); },
+    title: owner ? 'Delete your account and lab data?' : 'Leave this lab and delete your account?', body, wide: true,
+    actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: owner ? 'Delete everything' : 'Leave and delete my account', cls: 'danger', value: 'ok', id: 'delGo' }],
+    onOpen: el => { const b = el.querySelector('#delBackup'); if (b) b.onclick = () => downloadBackup(); },
     validate: el => {
       const typed = el.querySelector('#delType').value.trim().toUpperCase() === 'DELETE';
       const pw = !pwUser || !!el.querySelector('#delPw').value;
@@ -91,10 +94,14 @@ export async function deleteAccountFlow(downloadBackup) {
     if (pwUser) await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, v.pw));
     else await A.reauthenticateWithPopup(user, new A.GoogleAuthProvider());
   } catch (e) { if (!quietAuthError(e)) toast(e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' ? 'That password is not right. Nothing was deleted.' : authMessage(e) + ' Nothing was deleted.', 'err', 7000); return; }
-  const prog = progressBox('Deleting your lab…', 'Please keep this page open.');
+  const prog = progressBox(owner ? 'Deleting your lab…' : 'Leaving the lab…', 'Please keep this page open.');
   try {
     R.signingOut = true;
-    await R.home.deleteLab((d, t) => prog.set(d, t));
+    if (owner) await R.home.deleteLab((d, t) => prog.set(d, t));
+    else {
+      try { await R._audit('leave', 'member', R.home.uid, null, null, 'Left the lab and deleted their account: ' + (R.memberName() || R.user.email || '')); } catch (e) { /* the leave itself matters more */ }
+      await R.home.leaveLab();
+    }
     prog.text('Deleting your account…');
     await A.deleteUser(user);
     await clearLocalCache();
