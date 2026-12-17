@@ -64,6 +64,8 @@ export async function deleteAccountFlow(downloadBackup) {
   // Only the owner deletes the lab; any other member leaves it (their sign-in is deleted, the lab stays).
   if (R.home && R.home.labId && !R.home.ownerUid) { toast('Could not check who created this lab yet. Wait a moment and try again.', 'err', 6000); return; }
   const owner = !R.home || !R.home.labId || R.home.ownerUid === R.home.uid;
+  // the owner cannot take the lab away from other staff without warning: hand it over or remove them first (FIX_BATCH #8)
+  if (owner && R.deleteLabProblem && R.deleteLabProblem()) { toast(R.deleteLabProblem(), 'err', 9000); return; }
   const body = (owner ? `<p style="margin-bottom:10px">This permanently deletes:</p>
     <ul class="dl-list"><li>${I('flask', 'sm')}<span>Your lab <b>${esc(lab.name || '')}</b>: ${plural(R.db.tests.length, 'test')}, ${plural(n, 'QC check')}, fixes, targets, settings and the audit log</span></li>
       <li>${I('user', 'sm')}<span>Your account <b>${esc(R.user.email)}</b> and your sign-in</span></li></ul>
@@ -111,7 +113,7 @@ export async function deleteAccountFlow(downloadBackup) {
   } catch (e) {
     R.signingOut = false;
     prog.close();
-    toast('Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.', 'err', 8000);
+    toast(e.code === 'others' ? e.message : 'Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.', 'err', 8000);
   }
 }
 

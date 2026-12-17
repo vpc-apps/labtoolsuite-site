@@ -3,8 +3,9 @@
 import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { QC } from '../engine.js';
-import { esc, $, $$, fmtDate, localDate, monthShort, plural, uid, WEEKDAYS, initialsOf } from '../util.js';
-import { I, chip, toast, confirmBox, askReason, openModal, whyLink } from '../ui.js';
+import { esc, $, $$, fmtDate, localDate, monthShort, plural, uid, WEEKDAYS, initialsOf, browserTimeZone, dayOf } from '../util.js';
+import { I, chip, toast, confirmBox, askReason, openModal, whyLink, friendlyError } from '../ui.js';
+import { ensureOperator } from './operator.js';
 import { readV1 } from '../store.js';
 import { monthsWithData, reportHtml, printReport } from '../report.js';
 import { maybeTour } from './help.js';
@@ -17,9 +18,11 @@ import { staffPage } from './staff.js';
 import { auditPage } from './audit.js';
 import { planPage, featureCard } from './plan.js';
 
+// Stage 2 #10: Reports is its own page (no Settings rail); Settings is grouped: Lab · People · Analysers & tests · Rules · Data · Plan · Account
 const ALL_SECTIONS = [
-  ['lab', 'building', 'Lab'], ['staff', 'users', 'Staff & roles'], ['machines', 'cpu', 'Machines'], ['tests', 'flask', 'Tests & controls'],
-  ['rules', 'calendar', 'Rules & schedule'], ['import', 'upload', 'Import'], ['backup', 'database', 'Backup & export'], ['audit', 'history', 'Audit log'], ['reports', 'file', 'Reports'], ['account', 'user', 'Account'], ['plan', 'spark', 'Plan & billing'], ['about', 'info', 'About & privacy'],
+  ['lab', 'building', 'Lab', 'Lab'], ['staff', 'users', 'People', 'People'], ['machines', 'cpu', 'Machines', 'Analysers & tests'], ['tests', 'flask', 'Tests & controls', 'Analysers & tests'],
+  ['rules', 'calendar', 'Rules & schedule', 'Rules'], ['import', 'upload', 'Import', 'Data'], ['backup', 'database', 'Backup & export', 'Data'], ['audit', 'history', 'Audit log', 'Data'], ['plan', 'spark', 'Plan & billing', 'Plan'], ['account', 'user', 'Account', 'Account'], ['about', 'info', 'About & privacy', 'Account'],
+  ['reports', 'file', 'Reports', null],
 ];
 // settings only an admin or supervisor may change (the security rules refuse the rest; the page says so)
 const MANAGED = ['lab', 'machines', 'tests', 'rules'];
@@ -28,15 +31,23 @@ const SECTION_HELP = { lab: 'labsettings', staff: 'members', machines: 'machines
 
 export function render(main, params, ctx) {
   // Account: signed-in users, and the no-account sample lab (to invite sign-up). Not in the local test mode.
-  const SECTIONS = ALL_SECTIONS.filter(s => s[0] !== 'account' || R.cloud || R.sampleOnly);
+  // Technicians do not see pricing (Plan & billing) – Stage 2 #6.
+  const tech = R.cloud && !R.sandbox && R.role() === 'technician';
+  const SECTIONS = ALL_SECTIONS.filter(s => (s[0] !== 'account' || R.cloud || R.sampleOnly) && !(tech && s[0] === 'plan'));
   const sec = SECTIONS.some(s => s[0] === params.sec) ? params.sec : 'lab';
   const title = SECTIONS.find(s => s[0] === sec)[2];
-  main.innerHTML = `<div class="pg"><div class="pg-head"><div><div class="hello">${sec === 'reports' ? 'Reports' : 'Settings'}</div><h1 class="pg-t">${esc(title)}</h1><div class="pg-sub">${whyLink(SECTION_HELP[sec] || 'today')}</div></div>
-      <label class="sr" for="secSel">Section</label><select class="inp" id="secSel" style="max-width:260px;display:none">${SECTIONS.map(s => `<option value="${s[0]}" ${s[0] === sec ? 'selected' : ''}>${s[2]}</option>`).join('')}</select></div>
-    <div class="set-grid"><nav class="set-nav" aria-label="Settings sections">${SECTIONS.map(s => `<a href="#/${s[0] === 'reports' ? 'reports' : 'settings/' + s[0]}" class="${s[0] === sec ? 'on' : ''}" ${s[0] === sec ? 'aria-current="page"' : ''}>${I(s[1], 'sm')}${s[2]}</a>`).join('')}</nav><div id="setBody"></div></div></div>`;
-  const ss = $('#secSel', main);
-  if (window.matchMedia('(max-width:760px)').matches) ss.style.display = '';
-  ss.onchange = () => ctx.go(ss.value === 'reports' ? 'reports' : 'settings/' + ss.value);
+  if (sec === 'reports') {
+    main.innerHTML = `<div class="pg"><div class="pg-head"><div><div class="pg-meta">${I('file', 'sm')}Monthly</div><h1 class="pg-t">Reports</h1></div><div class="acts"><a class="btn sec" href="#/review">${I('clip', 'sm')}Review &amp; sign</a></div></div><div id="setBody" class="reports-body"></div></div>`;
+  } else {
+    const nav = SECTIONS.filter(s => s[3]);
+    let grp = '';
+    main.innerHTML = `<div class="pg"><div class="pg-head"><div><div class="pg-meta">${I('sliders', 'sm')}Settings</div><h1 class="pg-t">${esc(title)}</h1></div>
+      <label class="sr" for="secSel">Section</label><select class="inp" id="secSel" style="max-width:260px;display:none">${nav.map(s => `<option value="${s[0]}" ${s[0] === sec ? 'selected' : ''}>${esc(s[3])} · ${s[2]}</option>`).join('')}</select></div>
+    <div class="set-grid"><nav class="set-nav" aria-label="Settings sections">${nav.map(s => { const h = s[3] !== grp && s[3] !== s[2] ? `<span class="set-h">${esc(s[3])}</span>` : ''; grp = s[3]; return h + `<a href="#/settings/${s[0]}" class="${s[0] === sec ? 'on' : ''}" ${s[0] === sec ? 'aria-current="page"' : ''}>${I(s[1], 'sm')}${s[2]}</a>`; }).join('')}</nav><div id="setBody"></div></div></div>`;
+    const ss = $('#secSel', main);
+    if (window.matchMedia('(max-width:760px)').matches) ss.style.display = '';
+    ss.onchange = () => ctx.go('settings/' + ss.value);
+  }
   const body = $('#setBody', main);
   ({ lab, staff: staffPage, machines, tests, rules, import: importSec, backup, audit: auditPage, reports, account, plan: planPage, about })[sec](body, ctx, params);
   if (MANAGED.includes(sec) && !R.canManage()) {
@@ -69,13 +80,48 @@ function account(body, ctx) {
       ${u.providers.includes('password') ? `<p class="help" style="margin-top:12px">Forgot your password or want a new one? <a class="linkbtn" href="/reset-password/?email=${encodeURIComponent(u.email || '')}">Reset it by email</a></p>` : ''}</div>
     <div class="card set-card"><h2>Sign out</h2><p class="help">On a shared bench PC, sign out when you finish. Your lab stays in your account; this browser's offline copy is removed.</p>
       <button class="btn sec" id="signOut">${I('logout', 'sm')}Sign out</button></div>
+    ${isLabOwner() && R.lab ? deleteLabCard() : ''}
     ${isLabOwner() || !R.home || !R.home.labId
     ? `<div class="card set-card danger-zone"><h2>Delete account and lab data</h2><p class="help">Deletes your account and your lab <b>${esc(R.lab ? R.lab.name : '')}</b> with all its tests, QC results, fixes and audit log. This cannot be undone; download a backup first.</p>
-      <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Delete account and lab data</button></div>`
+      ${R.deleteLabProblem() ? `<div class="note warn" style="margin:10px 0" id="delBlocked">${I('users')}<span>${esc(R.deleteLabProblem())} <a class="linkbtn" href="#/settings/staff">Staff & roles</a></span></div>` : ''}
+      <button class="btn dangerl" id="delAcct" ${R.deleteLabProblem() ? 'disabled' : ''}>${I('trash', 'sm')}Delete account and lab data</button></div>`
     : `<div class="card set-card danger-zone"><h2>Leave this lab and delete my account</h2><p class="help">Deletes your sign-in and removes you from <b>${esc(R.lab ? R.lab.name : '')}</b>. The lab and all its records stay with the person who created it; only they can delete the lab.</p>
       <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Leave this lab and delete my account</button></div>`}`;
   $('#signOut', body).onclick = () => signOutFlow();
   $('#delAcct', body).onclick = () => deleteAccountFlow(downloadBackup);
+  const dl = $('#delLab', body); if (dl) dl.onclick = () => deleteLabFlow();
+}
+/* FIX_BATCH #13: the owner deletes this one lab and keeps the account (typed confirmation in the page, no browser dialog). */
+function deleteLabCard() {
+  const why = R.deleteLabProblem();
+  return `<div class="card set-card danger-zone" id="delLabCard"><h2>Delete this lab</h2><p class="help">Deletes <b>${esc(R.lab.name)}</b> with all its tests, QC results, fixes, reviews and audit log. Your account stays: you can then start a new lab or join another one. This cannot be undone; download a backup first.</p>
+    ${why ? `<div class="note warn" style="margin:10px 0">${I('users')}<span>${esc(why)} <a class="linkbtn" href="#/settings/staff">Staff & roles</a></span></div>` : ''}
+    <button class="btn dangerl" id="delLab" ${why ? 'disabled' : ''}>${I('trash', 'sm')}Delete this lab…</button></div>`;
+}
+async function deleteLabFlow() {
+  const why = R.deleteLabProblem(); if (why) { toast(why, 'err', 8000); return; }
+  const name = (R.lab && R.lab.name) || '';
+  const n = R.db.checks.filter(c => !c.deleted).length;
+  const v = await openModal({
+    title: 'Delete ' + name + '?', wide: true, alert: true,
+    body: `<p style="margin-bottom:10px">This permanently deletes the lab <b>${esc(name)}</b>: ${plural(R.db.tests.length, 'test')}, ${plural(n, 'QC check')}, fixes, targets, reviews and the audit log. Your account is kept.</p>
+      <div class="note warn" style="margin:12px 0">${I('triangle')}<span>This cannot be undone. Download a backup first if you may need these records (for example for an assessment).</span></div>
+      <button type="button" class="btn sec sm" id="dlBackup">${I('download', 'sm')}Download a backup first</button>
+      <div class="field" style="margin-top:16px"><label for="dlType">Type the lab name <b>${esc(name)}</b> to confirm</label><input class="inp" id="dlType" autocomplete="off" spellcheck="false"></div>
+      <p class="help" id="dlErr" style="color:var(--stop);margin-top:8px" hidden>Type the lab name exactly as shown.</p>`,
+    actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Delete the lab', cls: 'danger', value: 'ok', id: 'dlGo' }],
+    onOpen: el => { el.querySelector('#dlBackup').onclick = () => downloadBackup(); },
+    validate: el => { const ok = el.querySelector('#dlType').value.trim().toLowerCase() === name.trim().toLowerCase(); el.querySelector('#dlErr').hidden = ok; if (!ok) el.querySelector('#dlType').classList.add('bad'); return ok; },
+  });
+  if (v !== 'ok') return;
+  if (!navigator.onLine) { toast('Deleting needs an internet connection. Connect and try again.', 'err', 6000); return; }
+  const prog = progressBox('Deleting the lab…', 'Please keep this page open.');
+  try {
+    R.signingOut = true;
+    await R.deleteThisLab((d, t) => prog.set(d, t));
+    prog.close();
+    location.replace('/app/?labdeleted=1#/welcome');
+  } catch (e) { R.signingOut = false; prog.close(); toast('Could not delete the lab: ' + friendlyError(e), 'err', 8000); }
 }
 async function downloadBackup() {
   try {
@@ -94,12 +140,21 @@ function lab(body, ctx) {
     <div class="field"><label for="lCtry">Country</label><select class="inp" id="lCtry">${D.COUNTRIES.map(c => `<option value="${c.id}" ${c.id === L.country ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
     <div class="field"><label for="lFmt">Date format</label><select class="inp" id="lFmt">${[['DMY', 'DD-MM-YYYY'], ['MDY', 'MM/DD/YYYY'], ['YMD', 'YYYY-MM-DD']].map(([v, n]) => `<option value="${v}" ${L.dateFormat === v ? 'selected' : ''}>${n} (${fmtDate(localDate(), v)})</option>`).join('')}</select></div>
     <div class="field"><label for="lUnits">Default units for new tests</label><select class="inp" id="lUnits"><option value="conv" ${L.units !== 'SI' ? 'selected' : ''}>Conventional (mg/dL)</option><option value="SI" ${L.units === 'SI' ? 'selected' : ''}>SI (mmol/L)</option></select></div>
-    <div class="field"><label for="lType">Kind of lab</label><select class="inp" id="lType">${D.LAB_TYPES.map(([v, n]) => `<option value="${v}" ${L.labType === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    <div class="field"><label for="lType">Kind of lab</label><select class="inp" id="lType">${D.LAB_TYPES.map(([v, n]) => `<option value="${v}" ${L.labType === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="field"><label for="lTz">Time zone</label><select class="inp" id="lTz">${tzOptions(L.timeZone || browserTimeZone())}</select><span class="help">“Today”, sign-off dates and fix dates use this zone, wherever the computer is.</span></div></div>
     <div class="row" style="margin-top:16px"><button class="btn pri" id="lSave">Save lab details</button></div></div>`;
   $('#lSave', body).onclick = async () => {
-    const n = Object.assign({}, L, { name: $('#lName', body).value.trim() || L.name, country: $('#lCtry', body).value, dateFormat: $('#lFmt', body).value, units: $('#lUnits', body).value, labType: $('#lType', body).value });
+    const n = Object.assign({}, L, { name: $('#lName', body).value.trim() || L.name, country: $('#lCtry', body).value, dateFormat: $('#lFmt', body).value, units: $('#lUnits', body).value, labType: $('#lType', body).value, timeZone: $('#lTz', body).value || L.timeZone || '' });
     await R.saveLab(n); toast('Lab details saved'); ctx.render();
   };
+}
+
+function tzOptions(cur) {
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch (e) { zones = []; }
+  if (cur && !zones.includes(cur)) zones = [cur].concat(zones);
+  if (!zones.length) zones = [cur || 'UTC'];
+  return zones.map(z => `<option value="${esc(z)}" ${z === cur ? 'selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('');
 }
 
 /* ---------- machines ---------- */
@@ -130,8 +185,9 @@ function tests(body, ctx, params) {
     const sct = box.querySelector('[data-sct].on').dataset.sct;
     const days = $$('[data-dy].on', box).map(x => +x.dataset.dy);
     if (sct === 'custom' && !days.length) { toast('Pick at least one day', 'err'); return; }
-    Object.assign(t, { name: box.querySelector('[data-f="name"]').value.trim() || t.name, unit: box.querySelector('[data-f="unit"]').value.trim(), tea: box.querySelector('[data-f="tea"]').value.trim(), ruleset: R.can('perTestRules') ? rs : t.ruleset, rules: R.can('perTestRules') ? (rs === 'custom' ? rules : undefined) : t.rules, schedule: sct === 'custom' ? { type: 'custom', days } : { type: sct } });
-    await R.saveTest(t); toast(t.name + ' saved'); ctx.render();
+    Object.assign(t, { allowNonPositive: !!box.querySelector('[data-f="np"]').checked, name: box.querySelector('[data-f="name"]').value.trim() || t.name, unit: box.querySelector('[data-f="unit"]').value.trim(), tea: box.querySelector('[data-f="tea"]').value.trim(), ruleset: R.can('perTestRules') ? rs : t.ruleset, rules: R.can('perTestRules') ? (rs === 'custom' ? rules : undefined) : t.rules, schedule: sct === 'custom' ? { type: 'custom', days } : { type: sct } });
+    try { await R.saveTest(t); } catch (e) { toast(friendlyError(e), 'err', 7000); return; }
+    toast(t.name + ' saved'); ctx.render();
   });
   $$('[data-rs]', body).forEach(b => b.onclick = () => { const box = b.closest('[data-tbox]'); $$('[data-rs]', box).forEach(x => x.classList.toggle('on', x === b)); box.querySelector('[data-custom-rules]').hidden = b.dataset.rs !== 'custom'; });
   $$('[data-rl]', body).forEach(b => b.onclick = () => b.classList.toggle('on'));
@@ -150,9 +206,10 @@ function testRow(t, fmt, open) {
   const rs = t.ruleset === 'custom' ? 'custom' : t.ruleset === 'two' || t.ruleset === 'three' ? t.ruleset : 'auto';
   const sc = D.scheduleOf(t);
   return `<details class="adv" data-tbox="${esc(t.id)}" ${open ? 'open' : ''} style="margin-top:8px"><summary><span>${esc(t.name)} <span class="muted" style="font-weight:500;font-size:13.5px">· ${esc(t.unit || '')} · ${esc(D.scheduleText(t, R.lab))} · ${esc(rs === 'auto' ? 'recommended rules' : rs === 'custom' ? 'custom rules' : rs === 'three' ? '3-level rules' : '2-level rules')}${lot ? ' · lot ' + esc(lot.lotNo || '–') : ''}${t.archived ? ' · archived' : ''}</span></span>${I('chev-d')}</summary><div>
-    <div class="grid3"><div class="field"><label for="tn_${esc(t.id)}">Name</label><input class="inp" id="tn_${esc(t.id)}" data-f="name" value="${esc(t.name)}"></div><div class="field"><label for="tu_${esc(t.id)}">Unit</label><input class="inp" id="tu_${esc(t.id)}" data-f="unit" value="${esc(t.unit || '')}"></div><div class="field"><label for="te_${esc(t.id)}">TEa % (optional)</label><input class="inp" id="te_${esc(t.id)}" data-f="tea" inputmode="decimal" value="${esc(t.tea || '')}"></div></div>
+    <div class="grid3"><div class="field"><label for="tn_${esc(t.id)}">Name</label><input class="inp" id="tn_${esc(t.id)}" data-f="name" value="${esc(t.name)}"></div><div class="field"><label for="tu_${esc(t.id)}">Unit</label><input class="inp" id="tu_${esc(t.id)}" data-f="unit" value="${esc(t.unit || '')}" ${D.testHasResults(R.db, t.id) ? `readonly aria-describedby="tul_${esc(t.id)}" data-locked="1"` : ''}>${D.testHasResults(R.db, t.id) ? `<span class="help" id="tul_${esc(t.id)}">${I('lock', 'xs')} Locked: this test has results in ${esc(t.unit || 'this unit')}. To use another unit, archive this test and add a new one (the history is kept).</span>` : ''}</div><div class="field"><label for="te_${esc(t.id)}">TEa % (optional)</label><input class="inp" id="te_${esc(t.id)}" data-f="tea" inputmode="decimal" value="${esc(t.tea || '')}"></div></div>
     <div class="subh">Rule set</div>${R.can('perTestRules') ? '' : `<p class="help rs-lock">${I('lock', 'xs')} Every test uses the recommended rules for its number of levels (all rules, 2 and 3 levels – free on every plan). A different rule set per test is part of Lab and Lab Plus. <a class="linkbtn" href="#/settings/plan" style="min-height:24px">See plans</a></p>`}<div class="seg"><button data-rs="auto" class="${rs === 'auto' ? 'on' : ''}" ${R.can('perTestRules') ? '' : 'disabled'}>Recommended (${nl >= 3 ? '3-level' : '2-level'})</button><button data-rs="two" class="${rs === 'two' ? 'on' : ''}" ${R.can('perTestRules') ? '' : 'disabled'}>2-level</button><button data-rs="three" class="${rs === 'three' ? 'on' : ''}" ${R.can('perTestRules') ? '' : 'disabled'}>3-level</button><button data-rs="custom" class="${rs === 'custom' ? 'on' : ''}" ${R.can('perTestRules') ? '' : 'disabled'}>Custom</button></div>
     <div class="cbgrid" data-custom-rules style="margin-top:10px" ${rs === 'custom' ? '' : 'hidden'}>${QC.ALL_RULES.map(x => `<button type="button" class="cb ${(t.rules || D.rulesFor(t, nl)).includes(x) ? 'on' : ''}" data-rl="${x}"><span class="tick">${I('check')}</span><b>${QC.RULES[x].label}</b>&nbsp;<span class="muted" style="font-size:13px">${esc(D.RULE_SENTENCES[x].split(' – ')[0])}</span></button>`).join('')}</div>
+    <label class="agree np-opt"><input type="checkbox" data-f="np" id="np_${esc(t.id)}" ${t.allowNonPositive ? 'checked' : ''}><span><b>Can be zero or negative</b><br><span class="help">For tests such as base excess or anion gap. Values of 0 or below are then normal results, not a “Check value – decimal slip?”. Your SOP decides which tests need this.</span></span></label>
     <div class="subh">Schedule</div><div class="seg">${[['daily', 'Daily'], ['shift', 'Every shift'], ['weekly', 'Weekly'], ['custom', 'Custom days']].map(([v, n]) => `<button data-sct="${v}" class="${sc.type === v ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="daysel" data-days ${sc.type === 'custom' ? '' : 'hidden'}>${[1, 2, 3, 4, 5, 6, 0].map(d => `<button data-dy="${d}" class="${(sc.days || []).includes(d) ? 'on' : ''}">${WEEKDAYS[d]}</button>`).join('')}</div>
     <div class="row" style="margin-top:16px"><button class="btn pri sm" data-tsave="${esc(t.id)}">Save ${esc(t.name)}</button><a class="btn sec sm" href="#/test/${esc(t.id)}">Lot & targets</a><button class="btn ghost sm" data-arch="${esc(t.id)}">${t.archived ? 'Bring back' : 'Archive'}</button></div></div></details>`;
@@ -175,7 +232,7 @@ function rules(body, ctx) {
       <div class="subh">Weekly day off</div><div class="daysel" id="wkOff">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button data-off="${d}" class="${(L.closedWeekdays || []).includes(d) ? 'on' : ''}" aria-pressed="${(L.closedWeekdays || []).includes(d)}">${WEEKDAYS[d]}</button>`).join('')}</div>
       <div class="subh" style="margin-top:18px">Holidays and other closed days</div>
       <div class="row"><input class="inp" type="date" id="cdDate" style="max-width:190px" aria-label="Closed date"><input class="inp" id="cdReason" placeholder="Reason, e.g. Public holiday" style="max-width:260px" aria-label="Reason"><button class="btn pri sm" id="cdAdd">${I('plus', 'sm')}Add closed day</button></div>
-      <div class="list" style="margin-top:10px">${closed.map(d => `<div class="li"><span class="av" style="border-radius:10px;background:#EEF1F6;color:var(--mut)">${I('calendar-x', 'sm')}</span><div><b>${esc(fmtDate(d.date, fmt))}</b><small>${esc(d.reason || 'Lab closed')}</small></div><div class="acts"><button class="btn ghost xs" data-cdel="${esc(d.id)}">${I('trash', 'sm')}Remove</button></div></div>`).join('') || '<p class="muted" style="margin-top:6px">No closed days added.</p>'}</div></div>`;
+      <div class="list" style="margin-top:10px">${closed.map(d => `<div class="li"><span class="av" style="border-radius:10px;background:#F1F5F9;color:var(--mut)">${I('calendar-x', 'sm')}</span><div><b>${esc(fmtDate(d.date, fmt))}</b><small>${esc(d.reason || 'Lab closed')}</small></div><div class="acts"><button class="btn ghost xs" data-cdel="${esc(d.id)}">${I('trash', 'sm')}Remove</button></div></div>`).join('') || '<p class="muted" style="margin-top:6px">No closed days added.</p>'}</div></div>`;
   const readShifts = () => $$('[data-sn]', body).map((n, i) => ({ id: shifts[i] ? shifts[i].id : uid(), name: n.value.trim() || 'Shift ' + (i + 1), start: $(`[data-ss="${i}"]`, body).value || '00:00' }));
   const fs = $('#fSave', body);
   if (fs) fs.onclick = async () => {
@@ -204,21 +261,52 @@ function importSec(body, ctx) {
       ${R.db.tests.length ? '' : `<div class="note warn" style="margin-bottom:12px">${I('info')}<span>Set up your tests first – imported rows are matched to test and level names. <a class="linkbtn" href="#/wizard">Set up a test</a></span></div>`}
       <div class="field"><label for="csvFile">CSV file</label><input type="file" id="csvFile" accept=".csv,text/csv" class="inp" style="padding-top:10px"></div>
       <div class="field" style="margin-top:12px"><label for="csvText">…or paste the CSV</label><textarea class="inp" id="csvText" rows="6" placeholder="date,test,level,value,time,operator&#10;14-12-2026,Glucose,Normal,101.5,08:12,RK"></textarea></div>
-      <div class="row" style="margin-top:12px"><button class="btn pri" id="csvGo">${I('upload', 'sm')}Check and import</button></div><div id="csvOut" style="margin-top:12px"></div></div>`;
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="csvGo">${I('eye', 'sm')}Check the rows</button></div><div id="csvOut" style="margin-top:12px" aria-live="polite"></div></div>
+    ${lastImportCard()}`;
   $$('[data-bringin]', body).forEach(b => b.onclick = async e => { e.stopPropagation(); const src = offers.find(s => s.fp === b.dataset.bringin); if (src && await bringInFlow(src)) ctx.render(); });
   const bi = $('#bringIn', body);
   if (bi) bi.onclick = async () => { try { const db = await R.migrateFromV1({ name: R.lab ? R.lab.name : '', country: R.lab ? R.lab.country : 'IN' }); toast(`Beta data brought in: ${db.tests.length} tests, ${db.checks.length} QC checks`); ctx.go('today'); } catch (e) { toast(e.message, 'err', 6000); } };
   $('#csvFile', body).onchange = e => { const f = e.target.files[0]; if (f) f.text().then(t => { $('#csvText', body).value = t; }); };
-  $('#csvGo', body).onclick = async () => {
+  // FIX_BATCH #12: check → preview table → Import / Cancel; the last import can be undone
+  $('#csvGo', body).onclick = () => {
+    const out = $('#csvOut', body);
     const rows = QC.parseCSV($('#csvText', body).value || '');
-    if (!rows.length) { $('#csvOut', body).innerHTML = `<div class="note warn">${I('info')}<span>No rows found. The first line must be the header.</span></div>`; return; }
+    if (!rows.length) { out.innerHTML = `<div class="note warn">${I('info')}<span>No rows found. The first line must be the header.</span></div>`; return; }
     const r = D.importRows(R.db, rows, R.fmt());
-    let am = { reason: '' };
-    if (r.checks.length) { am = await amendReasonFor(r.checks.map(c => c.runDate), 'Some imported rows'); if (!am) return; }
-    if (r.checks.length) await R.saveChecks(r.checks, { amendReason: am.reason });
-    $('#csvOut', body).innerHTML = `<div class="note ${r.checks.length ? 'info' : 'warn'}">${I(r.checks.length ? 'check-circle' : 'info')}<span><b>${plural(r.checks.length, 'QC check')}</b> imported (${rows.length - r.errors.length} rows).${r.errors.length ? ` <b>${plural(r.errors.length, 'row')}</b> skipped:` : ''}</span></div>${r.errors.length ? `<ul class="help" style="margin-top:8px;list-style:disc;padding-left:20px">${r.errors.slice(0, 50).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}`;
-    if (r.checks.length) toast(plural(r.checks.length, 'QC check') + ' imported');
+    const fmt = R.fmt();
+    const errs = r.errors.length ? `<div class="note warn" style="margin-top:10px">${I('info')}<span><b>${plural(r.errors.length, 'row')}</b> will be skipped:</span></div><ul class="help" style="margin-top:8px;list-style:disc;padding-left:20px">${r.errors.slice(0, 50).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '';
+    if (!r.checks.length) { out.innerHTML = `<div class="note warn">${I('info')}<span>Nothing to import: no row could be used.</span></div>${errs}`; return; }
+    out.innerHTML = `<div class="note info">${I('eye')}<span><b>Preview: ${plural(r.checks.length, 'QC check')}</b> from ${plural(rows.length - r.errors.length, 'row')}. Nothing is saved until you press Import.</span></div>
+      <div class="csvprev"><table><caption class="sr">Rows to import</caption><thead><tr><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Test</th><th scope="col">Lot</th><th scope="col">Values</th><th scope="col">By</th></tr></thead><tbody>${r.preview.map(x => `<tr><td>${esc(fmtDate(x.date, fmt))}</td><td>${esc(x.time || '–')}</td><td>${esc(x.test)}${x.machine ? ' <span class="muted">· ' + esc(x.machine) + '</span>' : ''}</td><td>${esc(x.lot || '–')}</td><td>${esc(x.values.map(v => v.level + ': ' + v.value).join(' · '))}</td><td>${esc(x.operator || R.operator() || '–')}</td></tr>`).join('')}</tbody></table></div>
+      ${errs}<div class="row" style="margin-top:12px"><button class="btn pri" id="csvImport">${I('upload', 'sm')}Import ${plural(r.checks.length, 'QC check')}</button><button class="btn sec" id="csvCancel">Cancel</button></div>`;
+    $('#csvCancel', body).onclick = () => { out.innerHTML = `<p class="help">Import cancelled. Nothing was saved.</p>`; };
+    $('#csvImport', body).onclick = async () => {
+      if (r.checks.some(c => !c.operator) && !(await ensureOperator('Imported results'))) return;
+      const am = await amendReasonFor(r.checks.map(c => c.runDate), 'Some imported rows'); if (!am) return;
+      $('#csvImport', body).disabled = true;
+      let res;
+      try { res = await R.importChecks(r.checks, { amendReason: am.reason }); }
+      catch (e) { $('#csvImport', body).disabled = false; toast(friendlyError(e), 'err', 7000); return; }
+      toast(plural(res.n, 'QC check') + ' imported');
+      importSec(body, ctx);
+      $('#csvOut', body).innerHTML = `<div class="note info">${I('check-circle')}<span><b>${plural(res.n, 'QC check')}</b> imported${r.errors.length ? ` · ${plural(r.errors.length, 'row')} skipped` : ''}. You can undo this import below.</span></div>`;
+    };
   };
+  const ub = $('#undoImport', body);
+  if (ub) ub.onclick = async () => {
+    const li = R.flag('lastImport'); if (!li) return;
+    if (!(await confirmBox('Undo the last import?', `The ${plural(li.n, 'QC check')} from that import are deleted with the reason “CSV import undone”. They stay on record as deleted, like any deleted result.`, 'Undo import', true))) return;
+    if (!(await ensureOperator('Undoing an import'))) return;
+    try { const n = await R.undoImport(li.id); toast(plural(n, 'imported result') + ' removed'); importSec(body, ctx); }
+    catch (e) { toast(friendlyError(e), 'err', 7000); }
+  };
+}
+function lastImportCard() {
+  const li = R.flag('lastImport');
+  if (!li || li.undoneAt) return '';
+  const left = R.db.checks.filter(c => c.importId === li.id && !c.deleted).length;
+  if (!left) return '';
+  return `<div class="card set-card" id="lastImportCard"><h2>Last import</h2><p class="help">${plural(left, 'QC check')} imported on ${esc(fmtDate(dayOf(li.at), R.fmt()))}${li.by ? ' by ' + esc(li.by) : ''}.</p><button class="btn dangerl" id="undoImport">${I('undo', 'sm')}Undo this import</button></div>`;
 }
 
 /* ---------- backup & export ---------- */
@@ -228,7 +316,7 @@ function backup(body, ctx) {
   const nChecks = R.db.checks.filter(c => !c.deleted).length;
   const cloud = R.cloud && !R.sandbox;
   const kept = R.localCopiesKept();
-  const last = flags.backupAt ? ' Last backup: ' + esc(fmtDate(flags.backupAt.slice(0, 10), R.fmt())) + '.' : '';
+  const last = flags.backupAt ? ' Last backup: ' + esc(fmtDate(dayOf(flags.backupAt), R.fmt())) + '.' : '';
   body.innerHTML = `<div class="card set-card"><h2>Backup ${whyLink('backup', '')}</h2><p class="help">${cloud ? 'Your lab is saved in your account and kept on this device for offline use. A backup file is your own copy for your QC records – download one now and then (for example monthly).' : 'Your QC data is saved only in this browser on this computer. Download a backup regularly (for example weekly) and keep it with your QC records.'}${last}</p>
       <div class="row"><button class="btn pri" id="bkDown">${I('download', 'sm')}Download backup (.json)</button>${R.canManage() ? `<label class="btn sec" for="bkFile" style="cursor:pointer">${I('upload', 'sm')}Restore from backup</label>` : ''}<input type="file" id="bkFile" accept=".json,application/json" class="sr" ${R.canManage() ? '' : 'disabled'}></div>
       ${cloud ? `<p class="help" style="margin-top:10px">Restoring adds the records from a backup to this lab. Nothing in your account is deleted or overwritten.</p>` : ''}</div>
@@ -254,7 +342,7 @@ function backup(body, ctx) {
     let data; try { data = JSON.parse(await f.text()); } catch (x) { toast('This file is not a Lab QC backup', 'err'); return; }
     const isV1 = data && Array.isArray(data.tests) && !data.schema;
     if (!(data && (data.schema === 2 || isV1))) { toast('This file is not a Lab QC backup', 'err'); e.target.value = ''; return; }
-    const from = `${data.lab ? ' of “' + esc(data.lab.name) + '”' : ''}${data.exportedAt ? ' from ' + esc(fmtDate(data.exportedAt.slice(0, 10), R.fmt())) : ''}`;
+    const from = `${data.lab ? ' of “' + esc(data.lab.name) + '”' : ''}${data.exportedAt ? ' from ' + esc(fmtDate(dayOf(data.exportedAt), R.fmt())) : ''}`;
     const ok = cloud
       ? await confirmBox('Restore this backup?', `The records in the backup${from} are added to this lab. Records already in your account are kept as they are; nothing is deleted. ${isV1 ? 'It is a beta backup and will be converted.' : ''}`, 'Add the backup')
       : await confirmBox('Restore this backup?', `Restoring <b>replaces all data</b> on this computer with the backup${from}. ${isV1 ? 'It is a beta backup and will be converted.' : ''}`, 'Replace and restore', true);
@@ -266,7 +354,7 @@ function backup(body, ctx) {
       await R.importAll(data, prog ? (d, t) => prog.set(d, t) : undefined);
       if (prog) prog.close();
       toast('Backup restored'); ctx.go('today');
-    } catch (x) { if (prog) prog.close(); toast(x.message, 'err', 6000); }
+    } catch (x) { if (prog) prog.close(); toast('The backup could not be restored: ' + friendlyError(x), 'err', 8000); }
   };
   if ($('#wipe', body)) $('#wipe', body).onclick = async () => {
     const r = await askReason({ title: 'Delete all data?', text: 'This cannot be undone. Type the reason to confirm (kept nowhere – the data is gone).', reasons: ['Start again', 'Leaving Lab QC'], okLabel: 'Delete everything', danger: true });

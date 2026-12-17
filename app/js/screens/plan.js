@@ -8,6 +8,7 @@ import { esc, fmtDate } from '../util.js';
 import { I, chip, openModal, toast } from '../ui.js';
 import { apiCall } from '../api.js';
 
+// plan dates are calendar days stored as UTC end-of-day (not moments): keep the stored day
 const d = iso => (iso ? fmtDate(iso.slice(0, 10), R.fmt()) : '–');
 const lim = n => (n === Infinity ? 'Unlimited' : String(n));
 const price = t => { const p = CONFIG.PRICES[t]; if (!p) return (R.lab && R.lab.country === 'IN') ? '₹0' : '$0'; return (R.lab && R.lab.country === 'IN') ? `₹${p.inr.toLocaleString('en-IN')}/yr + GST` : `$${p.usd}/yr`; };

@@ -5,7 +5,7 @@
 import { R } from './repo.js';
 import * as D from './domain.js';
 import * as RV from './review.js';
-import { esc, fmtDate, fmtDateShort, fmtNum, monthName, localDate, prevMonth, monthShort } from './util.js';
+import { esc, fmtDate, fmtDateShort, fmtNum, monthName, localDate, prevMonth, monthShort, dayOf, timeOf } from './util.js';
 import { ljSvg } from './chart.js';
 
 const STATUS_WORD = { pass: 'Pass', warn: 'Warning', stop: 'Stop', learning: 'Not checked', empty: '–' };
@@ -25,15 +25,15 @@ function fixText(f, db, fmt) {
   const p = f.patients || {};
   lines.push(['Patient impact', p.answer === 'yes' ? 'Patient results were reported since the last passing QC' + [p.retested ? 'retained samples re-tested' : '', p.corrected ? 'corrected reports issued' : '', p.count ? p.count + ' patients' : ''].filter(Boolean).map(x => '; ' + x).join('') : p.answer === 'no' ? 'No patient results reported since the last passing QC' : 'not answered']);
   if (f.note) lines.push(['Note', f.note]);
-  const status = f.status === 'resolved' ? `Resolved ${fmtDate((f.closedAt || '').slice(0, 10), fmt)}${f.closedBy ? ' by ' + f.closedBy : ''}${f.reviewedBy ? ' · reviewed by ' + f.reviewedBy : ''}` : 'OPEN – carried forward';
+  const status = f.status === 'resolved' ? `Resolved ${fmtDate(dayOf(f.closedAt), fmt)}${f.closedBy ? ' by ' + f.closedBy : ''}${f.reviewedBy ? ' · reviewed by ' + f.reviewedBy : ''}` : 'OPEN – carried forward';
   return { status, lines, open: f.status !== 'resolved' };
 }
 
 function signOffBlock(rv, ov, amends, fmt) {
   if (!rv || rv.status !== 'signed') {
     const was = rv && rv.periods && rv.periods.length ? rv.periods[rv.periods.length - 1] : null;
-    return `<div class="ap-sign un"><div class="ap-sign-h"><b>NOT SIGNED</b><span>${rv && rv.status === 'unlocked' ? 'Unlocked ' + esc(fmtDate((rv.lastUnlock.at || '').slice(0, 10), fmt)) + ' by ' + esc(rv.lastUnlock.by || '–') + ': ' + esc(rv.lastUnlock.reason || '') : 'The monthly review of this month has not been signed in Lab QC.'}</span></div>
-      ${was ? `<p class="ap-small">Earlier signature: ${esc(was.signedBy ? was.signedBy.name || was.signedBy.initials : '–')} on ${esc(fmtDate(was.signedAt.slice(0, 10), fmt))}.</p>` : ''}
+    return `<div class="ap-sign un"><div class="ap-sign-h"><b>NOT SIGNED</b><span>${rv && rv.status === 'unlocked' ? 'Unlocked ' + esc(fmtDate(dayOf(rv.lastUnlock.at), fmt)) + ' by ' + esc(rv.lastUnlock.by || '–') + ': ' + esc(rv.lastUnlock.reason || '') : 'The monthly review of this month has not been signed in Lab QC.'}</span></div>
+      ${was ? `<p class="ap-small">Earlier signature: ${esc(was.signedBy ? was.signedBy.name || was.signedBy.initials : '–')} on ${esc(fmtDate(dayOf(was.signedAt), fmt))}.</p>` : ''}
       <table class="ap-t"><tr><th style="width:34%">Reviewed by (QC / quality manager)</th><th style="width:33%">Signature</th><th>Date</th></tr><tr><td style="height:34px"></td><td></td><td></td></tr></table></div>`;
   }
   const s = rv.signedBy || {};
@@ -41,12 +41,12 @@ function signOffBlock(rv, ov, amends, fmt) {
   return `<div class="ap-sign"><div class="ap-sign-h"><b>SIGNED AND LOCKED</b><span>Monthly review signed in Lab QC${rv.imported ? ' (signed before the lab moved to this account; imported)' : ''}</span></div>
     <table class="ap-kv">
       <tr><th>Reviewed and signed by</th><td><b>${esc(s.name || s.initials || '–')}</b>${s.initials && s.name ? ' (' + esc(s.initials) + ')' : ''}${s.role ? ' · ' + esc(s.role) : ''}</td></tr>
-      <tr><th>Date</th><td>${esc(fmtDate(rv.signedAt.slice(0, 10), fmt))} ${esc(new Date(rv.signedAt).toTimeString().slice(0, 5))}${rv.signedServerAt && !rv.imported ? ' (time confirmed by the server)' : ''}</td></tr>
+      <tr><th>Date</th><td>${esc(fmtDate(dayOf(rv.signedAt), fmt))} ${esc(timeOf(rv.signedAt))}${rv.signedServerAt && !rv.imported ? ' (time confirmed by the server)' : ''}</td></tr>
       <tr><th>Comment</th><td>${rv.comment ? esc(rv.comment) : '<span class="ap-mut">none</span>'}</td></tr>
       <tr><th>Open items carried forward</th><td>${items.length ? `<ul>${items.map(o => `<li>${esc(o.testName)} – Stop on ${esc(fmtDate(o.runDate, fmt))} ${esc(o.runTime || '')} (${esc((o.rules || []).map(D.ruleLabel).join(', '))}), ${o.fixStatus === 'none' ? 'no fix started' : 'fix in progress'}</li>`).join('')}</ul>` : 'None – all Stops were resolved'}</td></tr>
       ${rv.signerIsMainOperator ? `<tr><th>Note</th><td>The signer is also the main operator of this month${rv.mainOperator ? ' (' + rv.mainOperator.share + '% of the QC entries)' : ''}.</td></tr>` : ''}
       <tr><th>Amended after sign-off</th><td>${amends.length ? amends.length + ' change' + (amends.length === 1 ? '' : 's') + ' – see section “Amendments after sign-off”' : 'No changes since signing'}</td></tr>
-    </table>${(rv.periods || []).length ? `<p class="ap-small">Earlier sign-offs of this month: ${rv.periods.map(p => `${esc(p.signedBy ? p.signedBy.name || p.signedBy.initials : '–')} ${esc(fmtDate(p.signedAt.slice(0, 10), fmt))}, unlocked ${esc(fmtDate((p.unlockedAt || '').slice(0, 10), fmt))} by ${esc(p.unlockedBy || '–')} (${esc(p.unlockReason || '')})`).join('; ')}.</p>` : ''}</div>`;
+    </table>${(rv.periods || []).length ? `<p class="ap-small">Earlier sign-offs of this month: ${rv.periods.map(p => `${esc(p.signedBy ? p.signedBy.name || p.signedBy.initials : '–')} ${esc(fmtDate(dayOf(p.signedAt), fmt))}, unlocked ${esc(fmtDate(dayOf(p.unlockedAt), fmt))} by ${esc(p.unlockedBy || '–')} (${esc(p.unlockReason || '')})`).join('; ')}.</p>` : ''}</div>`;
 }
 
 /** HTML of the assessor pack for one month (goes into #print). */
@@ -62,7 +62,7 @@ export function assessorHtml(month) {
   const pm = prevMonth(month);
   const free = showFreeFooter(R.plan());
   const foot = `Lab QC · ${lab.name || ''} · ${monthName(month)} assessor pack${R.sandbox ? ' · SAMPLE LAB (practice data)' : ''}${free ? ' · Made with Lab QC Free' : ''}`;
-  let h = `<style>@page{size:auto;margin:14mm 13mm 17mm}@page{@bottom-left{content:${cssStr(foot)};font:8pt Inter,Arial,sans-serif;color:#4B5A6B}@bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt Inter,Arial,sans-serif;color:#4B5A6B}}</style>`;
+  let h = `<style>@page{size:auto;margin:14mm 13mm 17mm}@page{@bottom-left{content:${cssStr(foot)};font:8pt Inter,Arial,sans-serif;color:#475569}@bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt Inter,Arial,sans-serif;color:#475569}}</style>`;
   h += `<div class="ap">`;
   // ---------- cover ----------
   const idx = ['Sign-off', 'Month summary'].concat(cards.map(c => 'Test: ' + c.test.name + (c.machine ? ' (' + c.machine + ')' : '')), ['Lot and target changes', 'Amendments after sign-off', 'Formulas and notes']);
@@ -79,7 +79,7 @@ export function assessorHtml(month) {
     ${ov.days.hasWeekly && ov.days.hasDaily ? `<p class="ap-small">Weekly tests: ${ov.days.doneWeeks} of ${ov.days.weeks} weeks done.</p>` : ''}
     <p class="ap-small">Lab days count only days when QC was scheduled: closed days, the weekly day off and days before a test was set up are left out. Today is counted only once its QC is complete.</p>
     ${ov.missed.length ? `<h3 class="ap-h3">Lab days without complete QC (${ov.missed.length})</h3><table class="ap-t"><tr><th style="width:22%">Date</th><th>Tests not done</th></tr>${ov.missed.slice(0, 31).map(m => `<tr><td>${esc(fmtDate(m.date, fmt))}</td><td>${esc(m.tests.join(', '))}</td></tr>`).join('')}</table>` : ''}
-    ${ov.carriedIn.length ? `<h3 class="ap-h3">Carried in from ${esc(monthName(pm))}</h3><table class="ap-t"><tr><th>Test</th><th>Stop</th><th>Status now</th></tr>${ov.carriedIn.map(o => `<tr><td>${esc(o.testName)}</td><td>${esc(fmtDate(o.runDate, fmt))} ${esc(o.runTime || '')}</td><td>${o.nowStatus === 'resolved' ? 'Resolved ' + esc(fmtDate((o.closedAt || '').slice(0, 10), fmt)) + (o.closedBy ? ' by ' + esc(o.closedBy) : '') : o.nowStatus === 'cleared' ? 'No longer a Stop (result corrected)' : '<b>Still open</b>'}</td></tr>`).join('')}</table>` : ''}
+    ${ov.carriedIn.length ? `<h3 class="ap-h3">Carried in from ${esc(monthName(pm))}</h3><table class="ap-t"><tr><th>Test</th><th>Stop</th><th>Status now</th></tr>${ov.carriedIn.map(o => `<tr><td>${esc(o.testName)}</td><td>${esc(fmtDate(o.runDate, fmt))} ${esc(o.runTime || '')}</td><td>${o.nowStatus === 'resolved' ? 'Resolved ' + esc(fmtDate(dayOf(o.closedAt), fmt)) + (o.closedBy ? ' by ' + esc(o.closedBy) : '') : o.nowStatus === 'cleared' ? 'No longer a Stop (result corrected)' : '<b>Still open</b>'}</td></tr>`).join('')}</table>` : ''}
     <h3 class="ap-h3">Tests</h3><table class="ap-t"><tr><th>Test</th><th>Machine</th><th class="n">QC checks</th><th class="n">Warnings</th><th class="n">Stops</th><th>Review</th></tr>${cards.map(x => { const n = rv && rv.tests ? rv.tests[x.test.id] : null; return `<tr><td>${esc(x.test.name)}</td><td>${esc(x.machine)}</td><td class="n">${x.n}</td><td class="n">${x.warns}</td><td class="n">${x.stops}</td><td>${n && n.ok ? 'Looks fine' : ''}${n && n.note ? (n.ok ? ' · ' : '') + 'Note: ' + esc(n.note) : ''}${!n || (!n.ok && !n.note) ? '<span class="ap-mut">not marked</span>' : ''}${x.flagged ? ' <span class="ap-flag">flagged</span>' : ''}</td></tr>`; }).join('')}</table>
     ${ov.mainOperator ? `<p class="ap-small">Most QC entries this month: ${esc(ov.mainOperator.initials)} (${Math.round(ov.mainOperator.share * 100)}% of ${ov.mainOperator.total}).</p>` : ''}</section>`;
   // ---------- tests ----------
@@ -127,7 +127,7 @@ export function assessorHtml(month) {
   h += `<section class="ap-sec"><h2 class="ap-h2">${n0 + 1}. Amendments after sign-off</h2>`;
   if (!rv || !(rv.signedAt || (rv.periods || []).length)) h += `<p class="ap-small">The month has not been signed, so there are no amendments.</p>`;
   else if (!amends.length) h += `<p class="ap-small">No changes were made to ${esc(monthName(month))} after it was signed.</p>`;
-  else h += `<p class="ap-small">Changes made after the month was signed. They were accepted and are shown here as “Amended after sign-off”.</p><table class="ap-t"><tr><th style="width:16%">When</th><th style="width:9%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${amends.map(a => `<tr><td>${esc(fmtDate(a.at.slice(0, 10), fmt))} ${esc(new Date(a.at).toTimeString().slice(0, 5))}</td><td>${esc(a.by || '–')}</td><td>Amended after sign-off: ${esc(a.summary)}</td><td>${a.recorded ? esc(a.reason) : '<i>No reason recorded – entered on a device that had not synced the sign-off</i>'}</td></tr>`).join('')}</table>`;
+  else h += `<p class="ap-small">Changes made after the month was signed. They were accepted and are shown here as “Amended after sign-off”.</p><table class="ap-t"><tr><th style="width:16%">When</th><th style="width:9%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${amends.map(a => `<tr><td>${esc(fmtDate(dayOf(a.at), fmt))} ${esc(timeOf(a.at))}</td><td>${esc(a.by || '–')}</td><td>Amended after sign-off: ${esc(a.summary)}</td><td>${a.recorded ? esc(a.reason) : '<i>No reason recorded – entered on a device that had not synced the sign-off</i>'}</td></tr>`).join('')}</table>`;
   h += `</section>`;
   // ---------- formulas ----------
   h += `<section class="ap-keep ap-tail"><h2 class="ap-h2">${n0 + 2}. Formulas and notes</h2><table class="ap-kv ap-formulas">

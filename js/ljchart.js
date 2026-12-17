@@ -16,7 +16,7 @@
     const x = i => L + (n <= 1 ? pw / 2 : (i * pw) / (n - 1));
     let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(o.title || 'Levey-Jennings chart')}" class="ljsvg">`;
     s += `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>`;
-    if (o.title) s += `<text x="${L}" y="20" font-size="14" font-weight="600" fill="#1b2430">${esc(o.title)}</text>`;
+    if (o.title) s += `<text x="${L}" y="20" font-size="14" font-weight="600" fill="#0F172A">${esc(o.title)}</text>`;
     if (o.note) s += `<text x="${L}" y="${o.title ? 32 : 12}" font-size="11" fill="#7a5b00">${esc(o.note)}</text>`;
     // bands
     s += `<rect x="${L}" y="${y(3)}" width="${pw}" height="${y(2) - y(3)}" fill="#fde8e8"/><rect x="${L}" y="${y(-2)}" width="${pw}" height="${y(-3) - y(-2)}" fill="#fde8e8"/>`;

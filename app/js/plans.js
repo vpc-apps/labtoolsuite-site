@@ -153,8 +153,18 @@ export function seatStates(members, plan, ownerUid) {
   return out;
 }
 
+/**
+ * The logins that are read-only now (seat 'readonly'), sorted – written by the plan-check server into
+ * labs/{labId}.plan.readOnlyUids so the security rules refuse their writes too (FIX_BATCH #5).
+ */
+export function readOnlyUids(members, plan, ownerUid) {
+  const st = seatStates(members, plan, ownerUid);
+  return Object.keys(st).filter(u => st[u] === 'readonly').sort();
+}
+
 /** Banner text for the plan (beta / trial / grace), or '' when nothing needs saying. */
 export function planNote(plan, fmtDate) {
+  // plan dates (beta end, period end, grace end) are calendar days stored as UTC end-of-day: keep the stored day
   const d = iso => (iso ? (fmtDate ? fmtDate(iso.slice(0, 10)) : iso.slice(0, 10)) : '');
   if (plan.isBeta) return `Beta – all features free until ${d(plan.betaEndsAt)}`;
   if (plan.isTrial) return `Lab Plus trial – ${plan.daysLeft} ${plan.daysLeft === 1 ? 'day' : 'days'} left (until ${d(plan.trialEndsAt)})`;

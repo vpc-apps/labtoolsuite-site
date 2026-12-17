@@ -2,7 +2,7 @@
    Data model v2 (DESIGN.md sections 7 + 12). Collections:
    lab, staff, machines, tests, lots, targets, checks, fixes, closedDays, notRun, reviews, amendments (insert-only), auditLog (insert-only). */
 import { QC } from './engine.js';
-import { uid, localDate, localTime, nowStamp, monthOf, addDays, weekday, weekStart, monthDates, parseNum, parseDate, fmtNum, deepClone, clock } from './util.js';
+import { uid, localDate, localTime, nowStamp, monthOf, addDays, weekday, weekStart, monthDates, parseNum, parseDate, fmtNum, deepClone, clock, browserTimeZone } from './util.js';
 
 export const SCHEMA = 2;
 export const LEARN_RUNS = 20;          // runs (not days) before own targets can be locked in
@@ -74,6 +74,7 @@ export function makeLab(o) {
   return {
     id: o.id || uid(), name: (o.name || '').trim() || 'My lab', country: c.id, dateFormat: o.dateFormat || c.dateFormat, units: o.units || c.units,
     labType: o.labType || 'clinical', shifts: deepClone(o.shifts || DEFAULT_SHIFTS), closedWeekdays: o.closedWeekdays || [], createdAt: o.createdAt || nowStamp(),
+    timeZone: o.timeZone || browserTimeZone() || '',
   };
 }
 
@@ -93,6 +94,8 @@ export function currentLot(db, testId) { const ls = lotsForTest(db, testId).filt
 export function previousLot(db, testId, lotId) { const ls = lotsForTest(db, testId); const i = ls.findIndex(l => l.id === lotId); return i > 0 ? ls[i - 1] : null; }
 export function testsOfMachine(db, machineId) { return db.tests.filter(t => t.machineId === machineId && !t.archived).sort((a, b) => (a.order || 0) - (b.order || 0)); }
 export function activeTests(db) { return db.tests.filter(t => !t.archived); }
+/** Has this test any QC result (deleted ones count: they are part of the record)? Used to lock the unit (FIX_BATCH #3). */
+export const testHasResults = (db, testId) => db.checks.some(c => c.testId === testId);
 
 /** "Level 1 (Normal)" style label; keeps names that already say "Level n". */
 export function levelLabel(level, idx) {
@@ -244,6 +247,38 @@ export function duplicateInfo(db, check) {
   const eq = same.find(c => c.lotId === check.lotId && Object.keys(check.values).length && Object.keys(check.values).length === Object.keys(c.values).length && Object.entries(check.values).every(([k, v]) => c.values[k] === v));
   return { sameDay: same.length, exact: eq ? eq.id : null };
 }
+
+/**
+ * "Check value – decimal slip?" (FIX_BATCH #6). Values that are almost certainly typing errors: zero or below, more than
+ * 4× the target mean, or less than a quarter of it. Without a target only zero/below is checked.
+ * Stage 2 #16: a test set to "Can be zero or negative" (test.allowNonPositive) skips the "zero or below" check; the 4× /
+ * ¼ checks still apply to a target above 0 for values above 0 (a slipped decimal point keeps the sign); with a target
+ * at or below 0 a ratio means nothing, so they are skipped.
+ * Returns [{ levelId, idx, value, why, target }] (empty when every value looks possible).
+ */
+export const IMPLAUSIBLE_FACTOR = 4;
+export function implausibleValues(check, lot, test) {
+  const allowNP = !!(test && test.allowNonPositive);
+  const out = [];
+  if (!check || !lot) return out;
+  lot.levels.forEach((lv, i) => {
+    const v = check.values ? check.values[lv.id] : undefined;
+    if (typeof v !== 'number' || !isFinite(v)) return;
+    const t = check.targets ? check.targets[lv.id] : null;
+    let why = '';
+    if (v <= 0 && !allowNP) why = 'zero or below';
+    else if (validTarget(t) && t.mean > 0 && v > IMPLAUSIBLE_FACTOR * t.mean) why = 'more than ' + IMPLAUSIBLE_FACTOR + '× the target ' + fmtNum(t.mean, t.mean);
+    else if (validTarget(t) && t.mean > 0 && v < t.mean / IMPLAUSIBLE_FACTOR && !(allowNP && v <= 0)) why = 'less than a quarter of the target ' + fmtNum(t.mean, t.mean);
+    if (why) out.push({ levelId: lv.id, idx: i, value: v, why, target: t || null });
+  });
+  return out;
+}
+/** Run date before the control lot was started (FIX_BATCH #11): the lot's start day, or '' when fine. */
+export function beforeLotStart(lot, runDate) {
+  return lot && lot.openedAt && runDate && runDate < String(lot.openedAt).slice(0, 10) ? String(lot.openedAt).slice(0, 10) : '';
+}
+/** A control lot whose expiry date has passed on `today` ('YYYY-MM-DD'). */
+export const lotExpiredOn = (expiry, today) => !!expiry && /^\d{4}-\d{2}-\d{2}$/.test(expiry) && expiry < today;
 
 /* ============================== evaluation ============================== */
 const STATUS_MAP = { ok: 'pass', warning: 'warn', reject: 'stop', invalid: 'learning' };
@@ -757,14 +792,22 @@ export function importRows(db, rows, fmt) {
     const dupe = liveChecks(db, test.id).some(c => c.runDate === d && (c.runTime || '') === time && (c.seq || 1) === run && c.values[lv.id] === v);
     if (dupe) { errors.push('Row ' + line + ': already in Lab QC (skipped)'); return; }
     const k = test.id + '|' + lot.id + '|' + d + '|' + time + '|' + run;
-    const g = groups[k] || (groups[k] = { test, lot, d, time, run, values: {}, notes: [], operator: '' });
+    const g = groups[k] || (groups[k] = { test, lot, d, time, run, values: {}, notes: [], operator: '', lines: {} });
     if (g.values[lv.id] != null) { errors.push('Row ' + line + ': second value for the same level and run (skipped)'); return; }
-    g.values[lv.id] = v;
+    g.values[lv.id] = v; g.lines[lv.id] = line;
     if (r.comment) g.notes.push(String(r.comment).trim());
     if (r.operator || r.by) g.operator = String(r.operator || r.by).trim().toUpperCase().slice(0, 4);
   });
-  const checks = Object.values(groups).map(g => makeCheck(db, { testId: g.test.id, lotId: g.lot.id, runDate: g.d, runTime: g.time, seq: g.run, values: g.values, note: [...new Set(g.notes)].join('; '), operator: g.operator, tags: ['Imported'] }));
-  return { checks, errors };
+  const checks = [], rows2 = [];
+  for (const g of Object.values(groups)) {
+    const c = makeCheck(db, { testId: g.test.id, lotId: g.lot.id, runDate: g.d, runTime: g.time, seq: g.run, values: g.values, note: [...new Set(g.notes)].join('; '), operator: g.operator, tags: ['Imported'] });
+    // "decimal slip?" values are not imported: they are listed so the sheet can be checked (FIX_BATCH #6)
+    const bad = implausibleValues(c, g.lot, g.test);
+    if (bad.length) { for (const b of bad) errors.push('Row ' + g.lines[b.levelId] + ': ' + g.test.name + ' value ' + b.value + ' looks like a typing error (' + b.why + ') – check it (skipped)'); continue; }
+    checks.push(c);
+    rows2.push({ checkId: c.id, test: g.test.name, machine: (byId(db.machines, g.test.machineId) || {}).name || '', lot: g.lot.lotNo || '', date: g.d, time: g.time, run: g.run, values: g.lot.levels.map((lv, i) => ({ level: levelLabel(lv, i), value: g.values[lv.id] })).filter(x => x.value != null), operator: g.operator });
+  }
+  return { checks, errors, preview: rows2 };
 }
 
 export function checksToCSV(db) {

@@ -2,8 +2,9 @@
    (what happened → checklist → repeat QC → patients → close as Resolved, optional "Reviewed by"). */
 import { R } from '../repo.js';
 import * as D from '../domain.js';
-import { esc, $, $$, fmtDate, fmtDateShort, localDate, localTime, parseNum, plural, debounce } from '../util.js';
-import { I, chip, emptyState, whyLink, levelBlock, setGauge, askReason, toast, announce, ST } from '../ui.js';
+import { esc, $, $$, fmtDate, fmtDateShort, localDate, localTime, parseNum, plural, debounce, dayOf } from '../util.js';
+import { I, chip, emptyState, whyLink, levelBlock, setGauge, askReason, toast, announce, ST, openModal, friendlyError } from '../ui.js';
+import { ensureOperator } from './operator.js';
 import { ljSvg, mountChart } from '../chart.js';
 import { series } from './charts.js';
 import { amendReasonFor } from '../lock.js';
@@ -27,10 +28,10 @@ export function render(main, params, ctx) {
   };
   const rrow = f => {
     const t = R.test(f.testId) || { name: '?' }, c = f.stopCheckId ? R.check(f.stopCheckId) : null;
-    return `<div class="fxrow res"><div class="tc-ic">${I('wrench')}</div><div style="min-width:0"><div class="tc-t">${esc(t.name)}</div><div class="tc-m">Stop ${c ? esc(fmtDate(c.runDate, fmt)) : ''} · resolved ${esc(fmtDate((f.closedAt || '').slice(0, 10), fmt))}${f.closedBy ? ' by ' + esc(f.closedBy) : ''}${f.reviewedBy ? ' · reviewed by ' + esc(f.reviewedBy) : ''}${f.migrated ? ' · from beta data' : ''}</div>${f.note ? `<div class="tc-m">${esc(f.note)}</div>` : ''}</div>
+    return `<div class="fxrow res"><div class="tc-ic">${I('wrench')}</div><div style="min-width:0"><div class="tc-t">${esc(t.name)}</div><div class="tc-m">Stop ${c ? esc(fmtDate(c.runDate, fmt)) : ''} · resolved ${esc(fmtDate(dayOf(f.closedAt), fmt))}${f.closedBy ? ' by ' + esc(f.closedBy) : ''}${f.reviewedBy ? ' · reviewed by ' + esc(f.reviewedBy) : ''}${f.migrated ? ' · from beta data' : ''}</div>${f.note ? `<div class="tc-m">${esc(f.note)}</div>` : ''}</div>
       <div>${chip('res')}</div>${c ? `<a class="btn sec sm" href="#/fix/${esc(c.id)}">Open</a>` : '<span></span>'}</div>`;
   };
-  main.innerHTML = `<div class="pg narrow"><div class="pg-head"><div><div class="hello">Fixes</div><h1 class="pg-t">Stops and fixes</h1><div class="pg-sub">Corrective actions after a rejected QC run, kept for your assessor. ${whyLink('fixes')}</div></div></div>
+  main.innerHTML = `<div class="pg narrow"><div class="pg-head"><div><div class="hello">Fixes</div><h1 class="pg-t">Stops and fixes</h1><div class="pg-sub">Corrective actions after a rejected QC run ${whyLink('fixes', '')}</div></div></div>
     <div class="sect-h" style="margin-top:0"><h2>Open (${stops.length})</h2></div>
     ${stops.length ? stops.map(row).join('') : emptyState('happy', 'No open Stops', 'No stops waiting – nice work.', '')}
     <div class="sect-h"><h2>Resolved (${resolved.length})</h2></div>
@@ -48,7 +49,12 @@ function renderFix(main, stopId, ctx) {
     main.innerHTML = `<div class="pg narrow"><div class="crumb"><a href="#/fixes">Fixes</a></div>${emptyState('happy', 'This run is not a Stop', 'After later changes (for example a corrected value) this QC check is no longer rejected, so no fix is needed.', `<a class="btn pri" href="#/test/${esc(test.id)}">Open ${esc(test.name)}</a>`)}</div>`;
     return;
   }
-  if (!fix) { R.startFix(stopId).then(() => renderFix(main, stopId, ctx)); main.innerHTML = '<div class="pg">Opening fix steps…</div>'; return; }
+  if (!fix) {
+    // the fix record names who started it (FIX_BATCH #9)
+    main.innerHTML = '<div class="pg">Opening fix steps…</div>';
+    ensureOperator('A fix record').then(ok => (ok ? R.startFix(stopId).then(() => renderFix(main, stopId, ctx)) : ctx.go('fixes'))).catch(e => toast(friendlyError(e), 'err', 6000));
+    return;
+  }
   fix = JSON.parse(JSON.stringify(fix));
   const lvName = id => { const i = lot.levels.findIndex(x => x.id === id); return D.levelLabel(lot.levels[i], i); };
   const rej = b.flags.filter(f => f.kind === 'reject');
@@ -57,7 +63,7 @@ function renderFix(main, stopId, ctx) {
   const resolved = fix.status === 'resolved';
   let step = stepMem[fix.id] != null ? stepMem[fix.id] : resolved ? 4 : (D.tickedCount(fix) ? (fix.repeatCheckIds.length ? (fix.patients.answer ? 4 : 3) : 2) : 0);
 
-  const save = async (summary) => { await R.saveFix(fix, summary); };
+  const save = async (summary) => { if (!(await ensureOperator('Every fix step'))) throw Object.assign(new Error('Pick who is entering first.'), { code: 'no-operator', quiet: true }); await R.saveFix(fix, summary); };
   const draw = () => {
     stepMem[fix.id] = step;
     const rs = D.fixRepeatState(db, fix, R.ev(test.id));
@@ -110,7 +116,7 @@ function renderFix(main, stopId, ctx) {
     const sum = `<dl class="sumlist"><dt>Rule</dt><dd>${esc(D.ruleLabel(vt.primaryRule))} – ${esc(D.describeRule(rej[0] || { rule: '', levelIds: [] }, lvName, lot.levels.length))}</dd><dt>Checked</dt><dd>${checked ? esc(Object.keys(fix.checklist).filter(k => fix.checklist[k]).map(k => k === 'other' ? (fix.other || 'Other') : D.FIX_ITEMS[k]).join(', ')) : 'Nothing ticked'}</dd>
       <dt>Repeat</dt><dd>${rs.accepted ? 'Accepted ' + esc(fmtDate(rs.accepted.runDate, fmt)) + ' ' + esc(rs.accepted.runTime || '') : fix.closedWithoutRepeat ? 'No repeat – ' + esc(fix.closedWithoutRepeat) : rs.repeats.length ? 'Still rejected' : 'Not done yet'}</dd>
       <dt>Patients</dt><dd>${fix.patients.answer === 'yes' ? 'Reported' + (fix.patients.count ? ' (' + esc(fix.patients.count) + ')' : '') + [fix.patients.retested ? ' · re-tested' : '', fix.patients.corrected ? ' · corrected reports' : ''].join('') : fix.patients.answer === 'no' ? 'None reported' : 'Not answered'}</dd></dl>`;
-    if (resolved) return `${kb}<h2>Resolved</h2>${sum}<div class="closed"><div class="ic">${I('wrench', 'lg')}</div><div><b>Resolved</b><p class="muted" style="margin-top:4px">Closed ${esc(fmtDate((fix.closedAt || '').slice(0, 10), fmt))} by ${esc(fix.closedBy || '–')}${fix.reviewedBy ? ' · reviewed by ' + esc(fix.reviewedBy) : ''}. ${esc(test.name)} shows as Resolved on Today.</p></div></div>
+    if (resolved) return `${kb}<h2>Resolved</h2>${sum}<div class="closed"><div class="ic">${I('wrench', 'lg')}</div><div><b>Resolved</b><p class="muted" style="margin-top:4px">Closed ${esc(fmtDate(dayOf(fix.closedAt), fmt))} by ${esc(fix.closedBy || '–')}${fix.reviewedBy ? ' · reviewed by ' + esc(fix.reviewedBy) : ''}. ${esc(test.name)} shows as Resolved on Today.</p></div></div>
       <div class="fx-nav"><button class="btn sec" data-fx="-1">${I('chev-l')}Back</button><a class="btn pri" href="#/today">Back to Today ${I('chev-r')}</a></div>`;
     return `${kb}<h2>Close</h2>${sum}
       ${ok ? `<div class="closed"><div class="ic">${I('wrench', 'lg')}</div><div><b>Ready to close</b><p class="muted" style="margin-top:4px">${esc(test.name)} will show as <b>Resolved</b> on Today.</p></div></div>
@@ -166,10 +172,16 @@ function renderFix(main, stopId, ctx) {
       upd();
       $('#repSave', c).onclick = async () => {
         if ($('#repSave', c).disabled) return;
+        if (!(await ensureOperator('The repeat QC'))) return;
         const rc = D.makeCheck(db, { testId: test.id, lotId: lot.id, values: vals, repeatOf: stopId, tags: ['Repeat'], operator: R.operator() });
+        const odd = D.implausibleValues(rc, lot, test);
+        if (odd.length) {
+          const v = await openModal({ title: 'Check value – decimal slip?', alert: true, body: `<ul style="margin-left:18px;list-style:disc">${odd.map(o => `<li>${esc(D.levelLabel(lot.levels[o.idx], o.idx))}: <b>${esc(String(o.value))}</b> is ${esc(o.why)}</li>`).join('')}</ul>`, actions: [{ label: 'Fix the value', cls: 'sec', value: 'cancel' }, { label: 'Value is correct – save', cls: 'pri', value: 'ok' }] });
+          if (v !== 'ok') return;
+        }
         const am = await amendReasonFor([rc.runDate], 'This repeat');
         if (!am) return;
-        await R.saveCheck(rc, true, { amendReason: am.reason });
+        try { await R.saveCheck(rc, true, { amendReason: am.reason, valuesConfirmed: odd.length > 0 }); } catch (e) { toast(friendlyError(e), 'err', 6000); return; }
         fix.repeatCheckIds.push(rc.id);
         await save('Repeat QC entered');
         const st2 = R.ev(test.id).byCheck[rc.id].status;
@@ -188,6 +200,8 @@ function renderFix(main, stopId, ctx) {
       if (nr) nr.onclick = async () => { const r = await askReason({ title: 'Close without a repeat?', text: 'For example when the test was stopped for the day, or the Stop is an old record. The reason is kept in the fix record.', reasons: ['Test not run again today', 'Machine under service', 'Old record'], okLabel: 'Continue' }); if (!r) return; fix.closedWithoutRepeat = r; await save('Close without repeat: ' + r); draw(); };
       const cf = $('#closeFix', c);
       if (cf) cf.onclick = async () => {
+        // the person closing the fix is always recorded (FIX_BATCH #9)
+        if (!(await ensureOperator('Closing a fix'))) return;
         fix.reviewedBy = ($('#revBy', c) || { value: '' }).value.trim().toUpperCase();
         fix.status = 'resolved'; fix.closedAt = new Date().toISOString(); fix.closedBy = R.operator() || '';
         await save('Fix closed – Resolved');

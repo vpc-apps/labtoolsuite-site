@@ -5,23 +5,30 @@ import * as D from '../domain.js';
 import * as M from '../members.js';
 import * as P from '../plans.js';
 import { CONFIG } from '../config.js';
-import { esc, $, $$, fmtDate, initialsOf } from '../util.js';
-import { I, chip, toast, confirmBox, openModal, whyLink } from '../ui.js';
+import { esc, $, $$, fmtDate, initialsOf, dayOf } from '../util.js';
+import { I, chip, toast, confirmBox, openModal, whyLink, friendlyError } from '../ui.js';
 import { upgradeCard, showLimit } from './plan.js';
 import { codeState } from '../members.js';
 
-const d = iso => (iso ? fmtDate(String(iso).slice(0, 10), R.fmt()) : '–');
+const d = iso => (iso ? fmtDate(dayOf(iso), R.fmt()) : '–');
 const emailOk = () => !R.user || R.user.emailVerified || !(R.user.providers || []).includes('password');
 
 export function staffPage(body, ctx) {
   const cloud = R.cloud && !R.sandbox;
-  body.innerHTML = (cloud ? membersCard() + inviteCard() : localLoginsCard()) + operatorsCard();
+  // Stage 2 #10: ONE list of people – staff logins and bench operators ("Entered by" initials) together
+  body.innerHTML = peopleCard(cloud) + (cloud ? inviteCard() + ownerCard() : localLoginsCard());
   bindOperators(body, ctx);
-  if (cloud) bindMembers(body, ctx);
+  if (cloud) { bindMembers(body, ctx); bindOwner(body, ctx); }
 }
 
 /* ---------- staff logins (cloud) ---------- */
-function membersCard() {
+function peopleCard(cloud) {
+  const ops = R.db.staff;
+  const opRow = (s, inMember) => `<div class="li opr" data-op-row="${esc(s.initials)}"><span class="av">${esc(s.initials)}</span><div><b>${esc(s.name || s.initials)}</b><small>Initials ${esc(s.initials)} · ${s.active === false ? 'inactive – hidden from “Entered by”' : s.initials === R.operator() ? 'entering QC on this device' : 'active'}</small><span class="mem-st"><span class="chip neutral sm">No login</span></span></div>
+      <div class="acts"><button class="btn sec xs" data-ren="${esc(s.id)}" aria-label="Edit ${esc(s.initials)}">${I('pen', 'sm')}Edit</button><button class="btn ghost xs" data-tog="${esc(s.id)}">${s.active === false ? 'Make active' : 'Make inactive'}</button></div></div>`;
+  const addRow = `<div class="row ppl-add"><span class="help">Add a bench operator (initials only, no login):</span><input class="inp" id="sIni" maxlength="4" placeholder="Initials" style="max-width:110px;text-transform:uppercase" aria-label="Initials"><input class="inp" id="sName" placeholder="Name (optional)" style="max-width:220px" aria-label="Name"><button class="btn sec sm" id="sAdd">${I('plus', 'sm')}Add</button></div>`;
+  if (!cloud) return `<div class="card set-card" id="peopleCard"><h2>People</h2><p class="help">Everyone who runs QC. Each QC check is stamped with the initials picked on the device.</p>
+    <div class="list ppl">${ops.map(s => opRow(s)).join('') || '<p class="muted">No people yet. Add the initials of everyone who runs QC.</p>'}</div>${addRow}</div>`;
   const members = R.members() || {}, owner = R.home.ownerUid, me = R.home.uid, admin = R.isAdmin();
   const seats = P.seatStates(members, R.planInfo(), owner);
   const list = M.sortMembers(members, owner);
@@ -31,18 +38,20 @@ function membersCard() {
     const st = seats[m.uid] || 'active';
     const name = m.name || (m.email ? m.email.split('@')[0] : 'Member');
     const ini = m.initials || initialsOf(name).slice(0, 2) || '?';
-    const status = st === 'readonly' ? chip('neutral', 'Read-only (plan limit)', 'sm') : st === 'grace' ? chip('warn', 'Read-only from ' + d(pl.graceEndsAt), 'sm') : chip('pass', 'Active', 'sm');
+    const status = st === 'readonly' ? chip('neutral', 'Read-only (plan limit)', 'sm') : st === 'grace' ? chip('warn', 'Read-only from ' + fmtDate(String(pl.graceEndsAt || '').slice(0, 10), R.fmt()), 'sm') : chip('pass', 'Active', 'sm');
     const roleCtl = admin && !isOwner
       ? `<label class="sr" for="rl_${esc(m.uid)}">Role of ${esc(name)}</label><select class="inp rolesel" id="rl_${esc(m.uid)}" data-role="${esc(m.uid)}">${M.ROLES.map(r => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${M.ROLE_LABEL[r]}</option>`).join('')}</select>`
       : `<span class="chip ${m.role === 'admin' ? 'vioc' : m.role === 'supervisor' ? 'tealc' : 'neutral'} sm">${esc(M.ROLE_LABEL[m.role] || m.role)}</span>`;
-    return `<div class="li mem" data-member="${esc(m.uid)}"><span class="av">${esc(ini)}</span><div class="mem-b"><b>${esc(name)}${you ? ' <span class="muted" style="font-weight:500">(you)</span>' : ''}</b><small>${esc(m.email || '')}${isOwner ? ' · created the lab' : ''}${m.joinedAt ? ' · joined ' + esc(d(m.joinedAt)) : ''}</small><span class="mem-st">${status}</span></div>
+    return `<div class="li mem" data-member="${esc(m.uid)}"><span class="av">${esc(ini)}</span><div class="mem-b"><b>${esc(name)}${you ? ' <span class="muted" style="font-weight:500">(you)</span>' : ''}</b><small>${esc(m.email || '')}${isOwner ? ' · owner of the lab' : ''}${m.joinedAt ? ' · joined ' + esc(d(m.joinedAt)) : ''} · initials ${esc(ini)}</small><span class="mem-st"><span class="chip tealc sm">${I('user')}Login</span>${status}</span></div>
       <div class="acts">${roleCtl}${admin && !you && !isOwner ? `<button class="btn ghost xs" data-remove="${esc(m.uid)}" aria-label="Remove ${esc(name)}">${I('trash', 'sm')}Remove</button>` : ''}</div></div>`;
   };
   const meRow = members[me] || {};
   const leave = me !== owner ? `<div class="mem-leave"><button class="btn dangerl sm" id="leaveLab">${I('logout', 'sm')}Leave this lab</button><span class="help">Your account stays; you lose access to this lab's data.</span></div>` : '';
-  return `<div class="card set-card" id="membersCard"><h2>Staff logins ${whyLink('members', '')}</h2>
-    <p class="help">People who sign in to this lab with their own account. Their role decides what they can change. ${esc(M.ROLE_LABEL.technician)}s enter QC and record fixes; supervisors also change tests, lots and targets and sign the month; admins also manage staff and the plan.</p>
-    <div class="list">${list.map(row).join('')}</div>
+  const memberIni = new Set(list.map(m => (m.initials || initialsOf(m.name || (m.email || '').split('@')[0]).slice(0, 2)).toUpperCase()));
+  const benchOnly = ops.filter(s => !memberIni.has(String(s.initials).toUpperCase()));
+  return `<div class="card set-card" id="membersCard"><h2>People ${whyLink('members', '')}</h2>
+    <p class="help">Everyone in this lab: staff with their own login (their role decides what they can change) and bench operators who only pick their initials on a shared PC.</p>
+    <div class="list ppl">${list.map(row).join('')}${benchOnly.map(s => opRow(s)).join('')}</div>${addRow}
     <div class="row mem-me"><span class="help">Your name in this lab:</span><label class="sr" for="myName">Your name</label><input class="inp" id="myName" value="${esc(meRow.name || '')}" placeholder="Your name" style="max-width:220px"><label class="sr" for="myIni">Your initials</label><input class="inp" id="myIni" value="${esc(meRow.initials || '')}" placeholder="Initials" maxlength="4" style="max-width:110px;text-transform:uppercase"><button class="btn sec sm" id="mySave">Save</button></div>
     ${leave}</div>`;
 }
@@ -152,15 +161,31 @@ function bindMembers(body, ctx) {
   loadCodes(body, ctx);
 }
 
-/* ---------- operators ("Entered by" initials; every plan, no login) ---------- */
-function operatorsCard() {
-  const list = R.db.staff;
-  return `<div class="card set-card"><h2>Operators (“Entered by”) ${whyLink('operators', '')}</h2><p class="help">Everyone who runs QC, with or without a login. Each QC check is stamped with the initials picked on the device – useful on a shared bench PC that stays signed in. Works on every plan.</p>
-    <div class="list">${list.map(s => `<div class="li"><span class="av">${esc(s.initials)}</span><div><b>${esc(s.initials)}${s.name ? ' · ' + esc(s.name) : ''}</b><small>${s.active === false ? 'Inactive – hidden from “Entered by”' : s.initials === R.operator() ? 'Entering QC on this device' : 'Active'}</small></div>
-      <div class="acts"><button class="btn sec xs" data-ren="${esc(s.id)}" aria-label="Edit ${esc(s.initials)}">${I('pen', 'sm')}Edit</button><button class="btn ghost xs" data-tog="${esc(s.id)}">${s.active === false ? 'Make active' : 'Make inactive'}</button></div></div>`).join('') || '<p class="muted">No operators yet. Add the initials of everyone who runs QC.</p>'}</div>
-    <div class="row" style="margin-top:14px"><input class="inp" id="sIni" maxlength="4" placeholder="Initials" style="max-width:120px;text-transform:uppercase" aria-label="Initials"><input class="inp" id="sName" placeholder="Name (optional)" style="max-width:240px" aria-label="Name"><button class="btn pri" id="sAdd">${I('plus', 'sm')}Add</button></div></div>`;
+/* ---------- hand the lab over to another admin (FIX_BATCH #8) ---------- */
+function ownerCard() {
+  if (!R.isOwner()) return '';
+  const admins = M.sortMembers(R.members() || {}, R.home.ownerUid).filter(m => m.uid !== R.home.uid && m.role === 'admin');
+  return `<div class="card set-card" id="ownerCard"><h2>Lab owner</h2><p class="help">You own this lab. The owner is the only person who can delete it. If you are leaving, hand the lab over to another admin first – the lab and all its records then stay with the staff. After handing it over you can leave the lab or delete your own account.</p>
+    ${admins.length ? `<div class="row" style="margin-top:12px"><label class="sr" for="ownTo">New owner</label><select class="inp" id="ownTo" style="max-width:280px">${admins.map(m => `<option value="${esc(m.uid)}">${esc(m.name || m.email || 'Admin')}${m.email ? ' · ' + esc(m.email) : ''}</option>`).join('')}</select><button class="btn sec" id="ownGo">${I('users', 'sm')}Hand the lab over…</button></div>`
+    : `<div class="note grey" style="margin-top:10px">${I('info')}<span>Only an admin can own the lab. Make someone an admin first (change their role above), then hand the lab over here.</span></div>`}</div>`;
 }
+function bindOwner(body, ctx) {
+  const b = $('#ownGo', body); if (!b) return;
+  b.onclick = async () => {
+    const to = $('#ownTo', body).value, m = (R.members() || {})[to]; if (!m) return;
+    const v = await openModal({ title: 'Hand ' + R.lab.name + ' over?', alert: true,
+      body: `<p class="muted">${esc(m.name || m.email)} becomes the owner of <b>${esc(R.lab.name)}</b>. You stay an admin. Only the new owner can then delete the lab. This is recorded in the audit log.</p>`,
+      actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Hand the lab over', cls: 'pri', value: 'ok', id: 'ownOk' }] });
+    if (v !== 'ok') return;
+    b.disabled = true;
+    try { await R.transferOwnership(to); toast((m.name || m.email) + ' now owns the lab'); ctx.render(); }
+    catch (e) { b.disabled = false; toast(friendlyError(e), 'err', 7000); }
+  };
+}
+
+/* ---------- operators ("Entered by" initials; every plan, no login) ---------- */
 function bindOperators(body, ctx) {
+  if (!$('#sAdd', body)) return;
   $('#sAdd', body).onclick = async () => { try { await R.addStaff($('#sIni', body).value, $('#sName', body).value); toast('Added'); ctx.render(); } catch (e) { toast(e.message, 'err'); } };
   $$('[data-tog]', body).forEach(b => b.onclick = async () => { const s = D.byId(R.db.staff, b.dataset.tog); await R.saveStaff(Object.assign({}, s, { active: s.active === false })); ctx.render(); });
   $$('[data-ren]', body).forEach(b => b.onclick = async () => {

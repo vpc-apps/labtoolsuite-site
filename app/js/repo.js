@@ -4,7 +4,7 @@ import { LocalStore, KEY_V2, KEY_SANDBOX, device, readV1, COLLECTIONS, StorageEr
 import * as D from './domain.js';
 import * as RV from './review.js';
 import * as P from './plans.js';
-import { uid, localDate, localTime, nowStamp, deepClone, fmtDate } from './util.js';
+import { uid, localDate, localTime, nowStamp, deepClone, fmtDate, labTimeZone, initialsOf } from './util.js';
 
 const MODE_KEY = 'labqc_mode';
 
@@ -55,6 +55,7 @@ export const R = {
     db.checks = await this.store.list('checks');
     db.auditLog = await this.store.list('auditLog');
     this.db = db; this.evCache = {};
+    labTimeZone.set(db.lab && db.lab.timeZone);   // today and stored moments are shown in the lab's own zone (FIX_BATCH #7)
   },
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
   emit(info) { this.evCache = {}; for (const fn of this.listeners) fn(info || {}); },
@@ -102,6 +103,9 @@ export const R = {
   /** My seat: 'active', 'grace' or 'readonly' (staff logins beyond the plan after a downgrade's 14-day grace). */
   seat() {
     if (!this.cloud || this.sandbox || !this.home) return 'active';
+    // the plan-check server lists the read-only logins (the security rules refuse their writes – FIX_BATCH #5)
+    const ro = (this.home.planRaw && Array.isArray(this.home.planRaw.readOnlyUids)) ? this.home.planRaw.readOnlyUids : [];
+    if (ro.includes(this.home.uid)) return 'readonly';
     return P.seatStates(this.home.members, this.planInfo(), this.home.ownerUid)[this.home.uid] || 'active';
   },
   readOnly() { return this.seat() === 'readonly'; },
@@ -114,9 +118,22 @@ export const R = {
   lockOf(month) { return RV.lockOf(this.db, month); },
   /** Signed (locked) months among these dates or months. */
   lockedMonths(dates) { return RV.lockedMonths(this.db, dates); },
-  operator() { const o = device.get('operator', ''); return o; },
-  setOperator(i) { device.set('operator', i); },
+  /**
+   * "Entered by" initials on this device (FIX_BATCH #9). Signed in: kept per login, and by default the signed-in
+   * person's own initials (membership initials, else from their name or email). No login (this computer, sample lab
+   * without an account): the initials picked on the device, or '' – then every QC write asks for them first.
+   */
+  _opKey() { return this.user && this.user.uid ? 'operator:' + this.user.uid : 'operator'; },
+  operator() { return device.get(this._opKey(), '') || this.defaultOperator(); },
+  defaultOperator() {
+    if (!this.user) return '';
+    const ini = this.memberInitials() || initialsOf(this.memberName() || String(this.user.email || '').split('@')[0]);
+    return String(ini || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  },
+  setOperator(i) { device.set(this._opKey(), i); },
   by() { return this.operator() || ''; },
+  /** QC records (results, fixes, repeats, not-run) always name the person: refuse when nobody is picked. */
+  _needBy() { if (!this.by()) { const e = new Error('Pick who is entering first ("Entered by"), so the record shows who did it.'); e.code = 'no-operator'; throw e; } },
 
   /* ---------- write helpers ---------- */
   async _audit(action, entity, entityId, before, after, summary) {
@@ -150,7 +167,7 @@ export const R = {
   memberName() { const m = this.home && this.home.c && this.home.c.members ? this.home.c.members[this.home.uid] : null; return (m && m.name) || (this.user && this.user.name) || ''; },
   memberInitials() { const m = this.home && this.home.c && this.home.c.members ? this.home.c.members[this.home.uid] : null; return (m && m.initials) || ''; },
   async setMeta(patch) { this.db.meta = Object.assign({}, this.db.meta, patch); await this.store.setMeta(this.db.meta); },
-  async setFlag(k, v) { const flags = Object.assign({}, this.db.meta.flags || {}, { [k]: v }); await this.setMeta({ flags }); },
+  async setFlag(k, v) { if (this.readOnly()) return; const flags = Object.assign({}, this.db.meta.flags || {}, { [k]: v }); await this.setMeta({ flags }); },
   flag(k) { return (this.db.meta.flags || {})[k]; },
 
   /* ---------- lab + staff ---------- */
@@ -176,8 +193,21 @@ export const R = {
 
   /* ---------- machines, tests, lots, targets ---------- */
   async saveMachine(m) { const b = this.machine(m.id); if (!m.createdAt) m.createdAt = nowStamp(); if (m.order == null) m.order = this.db.machines.length; await this._put('machines', m); await this._audit(b ? 'update' : 'create', 'machine', m.id, b, m, (b ? 'Machine changed: ' : 'Machine added: ') + m.name); this.emit(); return m; },
-  async saveTest(t, quiet) { const b = this.test(t.id); if (!t.createdAt) t.createdAt = nowStamp(); if (!t.createdDate) t.createdDate = localDate(); await this._put('tests', t); await this._audit(b ? 'update' : 'create', 'test', t.id, b, t, (b ? 'Test changed: ' : 'Test added: ') + t.name); if (!quiet) this.emit(); return t; },
-  async saveLot(l, quiet) { const b = this.lot(l.id); if (!l.createdAt) l.createdAt = nowStamp(); await this._put('lots', l); await this._audit(b ? 'update' : 'create', 'lot', l.id, b, l, (b ? 'Control lot changed: ' : 'Control lot added: ') + (l.lotNo || '')); if (!quiet) this.emit(); return l; },
+  async saveTest(t, quiet) {
+    const b = this.test(t.id);
+    // the unit is part of every stored result: once a test has results it cannot change (FIX_BATCH #3)
+    if (b && String(b.unit || '') !== String(t.unit || '') && D.testHasResults(this.db, t.id)) { const e = new Error('The unit of ' + b.name + ' cannot change because it already has results. Archive this test and add a new one with the new unit (the history is kept).'); e.code = 'unit-locked'; throw e; }
+    return this._saveTest(t, quiet, b);
+  },
+  async _saveTest(t, quiet, b) { if (!t.createdAt) t.createdAt = nowStamp(); if (!t.createdDate) t.createdDate = localDate(); await this._put('tests', t); await this._audit(b ? 'update' : 'create', 'test', t.id, b, t, (b ? 'Test changed: ' : 'Test added: ') + t.name); if (!quiet) this.emit(); return t; },
+  async saveLot(l, quiet) {
+    const b = this.lot(l.id);
+    // a NEW control lot that has already expired is refused unless the reason is recorded (FIX_BATCH #11)
+    if (!b && D.lotExpiredOn(l.expiry, localDate()) && !(l.expiredOverride && String(l.expiredOverride.reason || '').trim())) { const e = new Error('This control lot expired on ' + fmtDate(l.expiry, this.fmt()) + '. Use a lot that is in date, or give the reason for using it.'); e.code = 'lot-expired'; throw e; }
+    if (!b && l.expiredOverride && !l.expiredOverride.at) l.expiredOverride = Object.assign({ at: nowStamp(), by: this.by() }, l.expiredOverride);
+    return this._saveLot(l, quiet, b);
+  },
+  async _saveLot(l, quiet, b) { if (!l.createdAt) l.createdAt = nowStamp(); await this._put('lots', l); await this._audit(b ? 'update' : 'create', 'lot', l.id, b, l, (b ? 'Control lot changed: ' : 'Control lot added: ') + (l.lotNo || '')); if (!quiet) this.emit(); return l; },
   async addTarget(t, quiet) { await this._put('targets', t); await this._audit('create', 'target', t.id, null, t, 'Target set (' + t.source + (t.temporary ? ', temporary' : '') + ')' + (t.reason ? ': ' + t.reason : '')); if (!quiet) this.emit(); return t; },
 
   /**
@@ -222,7 +252,14 @@ export const R = {
   /* ---------- QC checks ---------- */
   /** opts.amendReason: the reason given when the run date is in a signed month (recorded as an amendment). */
   async saveCheck(c, quiet, opts) {
+    this._guard();
     if (!c.operator) c.operator = this.operator();
+    if (!c.operator) this._needBy();
+    // "Check value – decimal slip?": impossible-looking values need a fix or an explicit "Value is correct" (FIX_BATCH #6)
+    const lot0 = this.lot(c.lotId);
+    const odd = D.implausibleValues(c, lot0, this.test(c.testId));
+    if (odd.length && !(opts && opts.valuesConfirmed)) { const e = new Error('Check the value' + (odd.length > 1 ? 's' : '') + ': ' + odd.map(o => o.value + ' is ' + o.why).join('; ') + '. Fix it, or confirm that it is correct.'); e.code = 'check-value'; e.odd = odd; throw e; }
+    if (odd.length) c.valueConfirmed = { at: nowStamp(), by: c.operator, levels: odd.map(o => o.levelId) };
     const ev = D.evaluateTest(this.db, c.testId, { draft: c });
     c.verdictAtSave = (ev.byCheck[c.id] || {}).status || 'learning';
     c.rulesAtSave = (ev.byCheck[c.id] || {}).rules || [];
@@ -232,6 +269,8 @@ export const R = {
     const t0 = this.test(c.testId);
     if (t0 && t0.createdDate && c.runDate < t0.createdDate) await this._put('tests', Object.assign({}, t0, { createdDate: c.runDate }));   // back-dated results extend the test's schedule start
     await this._audit('create', 'check', c.id, null, c, 'QC entered: ' + (this.test(c.testId) || {}).name + ' ' + c.runDate + ' ' + (c.runTime || '') + ' → ' + c.verdictAtSave);
+    if (c.valueConfirmed) await this._audit('confirm', 'check', c.id, null, { values: odd.map(o => ({ levelId: o.levelId, value: o.value, why: o.why })) }, 'Value confirmed as correct after the decimal-slip check: ' + (this.test(c.testId) || {}).name + ' ' + odd.map(o => o.value + ' (' + o.why + ')').join(', '));
+    if (c.beforeLotStart) await this._audit('confirm', 'check', c.id, null, { lotStart: c.beforeLotStart }, 'Run date before the control lot was started (' + c.beforeLotStart + ') – confirmed: ' + (this.test(c.testId) || {}).name + ' ' + c.runDate);
     await this._amend([c.runDate], { entity: 'check', entityId: c.id, testId: c.testId, action: 'add', reason: opts && opts.amendReason, summary: (this.test(c.testId) || {}).name + ' ' + fmtDate(c.runDate, this.fmt()) + ' ' + (c.runTime || '') + ': result added (' + c.verdictAtSave + ')' });
     const curLot = D.currentLot(this.db, c.testId);
     for (const p of D.provisionalTargets(this.db, c.testId)) {
@@ -242,22 +281,55 @@ export const R = {
     return c;
   },
   async saveChecks(list, opts) { for (const c of list) await this.saveCheck(c, true, opts); this.emit(); },
+  /**
+   * CSV import after the preview (FIX_BATCH #12): every result gets the import's id, so the whole import can be undone.
+   * @returns {{id, n}}
+   */
+  async importChecks(list, opts) {
+    this._needBy();
+    const id = 'imp_' + uid(8);
+    for (const c of list) { c.importId = id; await this.saveCheck(c, true, opts); }
+    await this._audit('import', 'check', id, null, { n: list.length }, 'CSV import: ' + list.length + ' QC check' + (list.length === 1 ? '' : 's'));
+    await this.setFlag('lastImport', { id, at: nowStamp(), n: list.length, by: this.by() });
+    this.emit();
+    return { id, n: list.length };
+  },
+  /** Undo the last CSV import: its results are deleted with a reason (kept on record, like any delete). */
+  async undoImport(importId) {
+    this._needBy();
+    const list = this.db.checks.filter(c => c.importId === importId && !c.deleted);
+    for (const c of list) {
+      const n = D.deleteCheck(c, 'CSV import undone', this.by());
+      await this._put('checks', n);
+      await this._amend([c.runDate], { entity: 'check', entityId: c.id, testId: c.testId, action: 'delete', reason: 'CSV import undone', summary: (this.test(c.testId) || {}).name + ' ' + fmtDate(c.runDate, this.fmt()) + ': imported result removed (import undone)' });
+    }
+    await this._audit('delete', 'check', importId, null, { n: list.length }, 'CSV import undone: ' + list.length + ' QC check' + (list.length === 1 ? '' : 's') + ' removed');
+    const li = this.flag('lastImport'); if (li && li.id === importId) await this.setFlag('lastImport', Object.assign({}, li, { undoneAt: nowStamp() }));
+    this.emit();
+    return list.length;
+  },
   async editCheck(id, changes, reason) {
+    this._needBy();
     const c = this.check(id);
     const n = D.editCheck(c, changes, reason, this.by());
     if (changes.runDate || changes.runTime) {
       n.shift = D.shiftFor(this.db.lab, n.runTime);
       n.targets = D.targetSnapshot(this.db, n.testId, this.lot(n.lotId), D.runStamp(n));
     }
+    const odd = changes.values ? D.implausibleValues(n, this.lot(n.lotId), this.test(n.testId)) : [];
+    if (odd.length && !changes.valuesConfirmed) { const e = new Error('Check the value' + (odd.length > 1 ? 's' : '') + ': ' + odd.map(o => o.value + ' is ' + o.why).join('; ') + '.'); e.code = 'check-value'; e.odd = odd; throw e; }
+    if (odd.length) n.valueConfirmed = { at: nowStamp(), by: this.by(), levels: odd.map(o => o.levelId) };
     const evn = D.evaluateTest(this.db, n.testId, { draft: n });
     n.verdictAtSave = (evn.byCheck[n.id] || {}).status || n.verdictAtSave;
     await this._put('checks', n);
     await this._audit('edit', 'check', id, c, n, 'Result edited: ' + reason);
+    if (odd.length) await this._audit('confirm', 'check', id, null, { values: odd.map(o => ({ levelId: o.levelId, value: o.value, why: o.why })) }, 'Value confirmed as correct after the decimal-slip check: ' + odd.map(o => o.value + ' (' + o.why + ')').join(', '));
     await this._amend([c.runDate, n.runDate], { entity: 'check', entityId: id, testId: n.testId, action: 'edit', reason, summary: (this.test(n.testId) || {}).name + ' ' + fmtDate(c.runDate, this.fmt()) + ' ' + (c.runTime || '') + ': result changed' + (n.runDate !== c.runDate ? ' (run date → ' + fmtDate(n.runDate, this.fmt()) + ')' : '') });
     this.emit();
     return n;
   },
   async deleteCheck(id, reason) {
+    this._needBy();
     const c = this.check(id);
     const n = D.deleteCheck(c, reason, this.by());
     await this._put('checks', n);
@@ -268,6 +340,7 @@ export const R = {
 
   /* ---------- not run, closed days ---------- */
   async setNotRun(testId, date, reason, amendReason) {
+    this._needBy();
     const nr = { id: uid(), testId, date, reason, by: this.by(), at: nowStamp() };
     await this._put('notRun', nr);
     await this._audit('create', 'notRun', nr.id, null, nr, 'Not run: ' + (this.test(testId) || {}).name + ' ' + date + ' – ' + reason);
@@ -299,13 +372,18 @@ export const R = {
   /* ---------- fixes ---------- */
   async startFix(stopCheckId) {
     const ex = this.fixForStop(stopCheckId); if (ex) return ex;
+    this._needBy();
     const c = this.check(stopCheckId);
     const f = D.makeFix({ testId: c.testId, stopCheckId });
+    f.openedBy = this.by();
     await this._put('fixes', f); await this._audit('create', 'fix', f.id, null, f, 'Fix started');
     this.emit();
     return f;
   },
-  async saveFix(f, summary) { const b = this.fix(f.id); await this._put('fixes', f); await this._audit('update', 'fix', f.id, b, f, summary || 'Fix updated'); if (f.status === 'resolved') this.milestone('first_fix'); this.emit(); return f; },
+  async saveFix(f, summary) {
+    this._needBy();
+    if (f.status === 'resolved' && !f.closedBy) f.closedBy = this.by();
+    const b = this.fix(f.id); await this._put('fixes', f); await this._audit('update', 'fix', f.id, b, f, summary || 'Fix updated'); if (f.status === 'resolved') this.milestone('first_fix'); this.emit(); return f; },
 
   /* ---------- monthly review, sign-off, lock ---------- */
   /** Autosave of the review in progress (no audit entry per keystroke; starting, signing and unlocking are audited). */
@@ -325,6 +403,12 @@ export const R = {
    */
   async signReview(month, by, comment, ctx) {
     this._guard();
+    // the signer is the signed-in account, never a name picked from a list (FIX_BATCH #10)
+    if (this.user) {
+      const role = this.cloud && !this.sandbox ? ({ admin: 'Admin', supervisor: 'Supervisor', technician: 'Technician' }[this.role()] || '') : (by && by.role) || '';
+      by = Object.assign({}, by, { name: this.memberName() || this.user.email, initials: (by && by.initials) || this.defaultOperator(), role, uid: this.cloud && !this.sandbox ? this.user.uid : '', email: this.user.email || '' });
+    }
+    if (!by || !(by.name || by.initials)) throw new Error('Who is signing? Pick the person first.');
     if (!this.can('signoff')) throw new Error('In-app sign-off is part of the Lab and Lab Plus plans. On Free, print the monthly report and sign it on paper.');
     const before = this.review(month);
     if (RV.isSigned(before)) throw new Error('This month is already signed');
@@ -353,6 +437,37 @@ export const R = {
     await this._audit('unlock', 'review', month, { status: 'signed', signedAt: before.signedAt, signedBy: before.signedBy }, { status: 'unlocked', reason: n.lastUnlock.reason }, 'Month unlocked: ' + month + ' – ' + n.lastUnlock.reason);
     this.emit();
     return n;
+  },
+
+  /* ---------- ownership and deleting a lab (cloud) ---------- */
+  /** Other staff logins of the cloud lab (not me). */
+  otherMembers() { const m = this.members() || {}; return Object.values(m).filter(x => x && x.uid && x.uid !== (this.home && this.home.uid)); },
+  isOwner() { return !!(this.cloud && !this.sandbox && this.home && this.home.uid && this.home.ownerUid === this.home.uid); },
+  /** Hand the lab to another ADMIN (FIX_BATCH #8). Only the owner; the rules check the same. */
+  async transferOwnership(toUid) {
+    this._guard();
+    if (!this.isOwner()) throw new Error('Only the person who owns the lab can hand it over.');
+    const m = (this.members() || {})[toUid];
+    if (!m || toUid === this.home.uid) throw new Error('Choose another person in this lab.');
+    if (m.role !== 'admin') throw new Error('Make ' + (m.name || m.email || 'them') + ' an admin first: only an admin can own the lab.');
+    await this.home.transferOwnership(toUid);
+    await this._audit('owner', 'lab', (this.db.lab || {}).id, { ownerUid: this.home.uid }, { ownerUid: toUid }, 'Lab ownership handed over to ' + (m.name || m.email || toUid));
+    this.emit();
+  },
+  /**
+   * Why the owner cannot delete the lab (or their account with it) right now, or ''. Other staff logins would lose the
+   * lab without warning, so they are removed (or the lab handed over) first (FIX_BATCH #8, #13).
+   */
+  deleteLabProblem() {
+    if (!this.cloud || this.sandbox) return '';
+    if (!this.isOwner()) return 'Only the person who owns the lab can delete it.';
+    const o = this.otherMembers();
+    return o.length ? (o.length === 1 ? '1 other person uses' : o.length + ' other people use') + ' this lab (' + o.map(x => x.name || x.email || '').filter(Boolean).join(', ') + '). Hand the lab over to another admin in Settings → Staff & roles, or remove them there first.' : '';
+  },
+  /** Delete this lab and everything in it; the account stays (FIX_BATCH #13). */
+  async deleteThisLab(onProgress) {
+    const why = this.deleteLabProblem(); if (why) throw new Error(why);
+    await this.home.deleteLab(onProgress);
   },
 
   /* ---------- whole data set ---------- */

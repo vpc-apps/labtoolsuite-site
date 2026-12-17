@@ -67,47 +67,48 @@ export function iconSprite() {
 export const I = (n, c = '') => `<svg class="i ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
 export function logoMark(s = 34) {
-  return `<svg width="${s}" height="${s}" viewBox="0 0 34 34" aria-hidden="true"><defs><linearGradient id="lg${s}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14918A"/><stop offset="1" stop-color="#0B5F59"/></linearGradient></defs><rect width="34" height="34" rx="9" fill="url(#lg${s})"/><path d="M7 21.5h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26.5" cy="9" r="3" fill="#F5A524"/></svg>`;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#0F766E"/><path d="M7 18h4l3-8 4.5 13 3.2-8.5H27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 export const logo = sub => `<span class="logo">${logoMark()}<span>Lab Tool Suite${sub ? `<small>${esc(sub)}</small>` : ''}</span></span>`;
 
 /* ---------- statuses ---------- */
 export const ST = {
-  pass: { w: 'Pass', i: 'check-circle', c: '#0B5CAD' },
-  warn: { w: 'Warning', i: 'triangle', c: '#E39A1D' },
-  stop: { w: 'Stop', i: 'octagon', c: '#B42318' },
-  res: { w: 'Resolved', i: 'wrench', c: '#3730A3' },
-  due: { w: 'Due', i: 'clock', c: '#8795A8' },
-  learning: { w: 'Learning', i: 'trend', c: '#6B7A8D' },
-  notrun: { w: 'Not run', i: 'ban', c: '#8795A8' },
-  notdue: { w: 'Not due today', i: 'calendar', c: '#8795A8' },
+  pass: { w: 'Pass', i: 'check-circle', c: '#15803D' },
+  warn: { w: 'Warning', i: 'triangle', c: '#F59E0B' },
+  stop: { w: 'Stop', i: 'octagon', c: '#B91C1C' },
+  res: { w: 'Resolved', i: 'wrench', c: '#475569' },
+  due: { w: 'Due', i: 'clock', c: '#7B8AA0' },
+  learning: { w: 'Learning', i: 'trend', c: '#64748B' },
+  notrun: { w: 'Not run', i: 'ban', c: '#7B8AA0' },
+  notdue: { w: 'Not due today', i: 'calendar', c: '#7B8AA0' },
 };
 export const chip = (s, txt, cls = '') => `<span class="chip ${s} ${cls}">${I(ST[s] ? ST[s].i : 'info')}${esc(txt || (ST[s] ? ST[s].w : s))}</span>`;
 
-export function ring(d, t, size = 48, sw = 5, label, color = '#5B21B6', track = '#EDE7FB') {
+export function ring(d, t, size = 48, sw = 5, label, color = '#0F766E', track = '#E2E8F0') {
   const r = (size - sw) / 2, c = 2 * Math.PI * r, f = t > 0 ? c * Math.min(1, d / t) : 0;
-  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${d} of ${t}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${sw}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${f} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>${label === ' ' ? '' : `<text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-size="${size * .27}" font-weight="700" fill="#1B2430">${esc(label || d + '/' + t)}</text>`}</svg>`;
+  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${d} of ${t}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${sw}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${f} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>${label === ' ' ? '' : `<text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-size="${size * .27}" font-weight="700" fill="#0F172A">${esc(label || d + '/' + t)}</text>`}</svg>`;
 }
-export const learnChip = (n, need) => `<span class="chip learn">${ring(n, need, 18, 3, ' ', '#6B7A8D', '#D5DBE4')}Learning ${n}/${need} – not checked yet</span>`;
+export const learnChip = (n, need) => `<span class="chip learn">${ring(n, need, 18, 3, ' ', '#64748B', '#E2E8F0')}Learning ${n}/${need} – not checked yet</span>`;
 
 /** Sparkline of the last runs (z-scores) with the latest point shaped by status. */
 export function spark(pts, W = 100, H = 32) {
   const valid = pts.filter(p => p.z != null && isFinite(p.z));
   const p = 3, n = valid.length;
   const y = v => H / 2 - Math.max(-3.6, Math.min(3.6, v)) / 3.6 * (H / 2 - p), x = i => n < 2 ? W / 2 : p + i * (W - 2 * p) / (n - 1);
-  let s = `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><rect x="0" y="${y(2)}" width="${W}" height="${y(-2) - y(2)}" fill="#EEF3F9" rx="3"/><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#C3CCD8" stroke-dasharray="2 3"/>`;
-  if (!n) return s + `<text x="${W / 2}" y="${H / 2 + 4}" font-size="10" text-anchor="middle" fill="#8795A8">no data yet</text></svg>`;
-  if (n > 1) s += `<polyline points="${valid.map((q, i) => x(i) + ',' + y(q.z)).join(' ')}" fill="none" stroke="#8795A8" stroke-width="1.6" stroke-linejoin="round"/>`;
+  let s = `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><rect x="0" y="${y(2)}" width="${W}" height="${y(-2) - y(2)}" fill="#F8FAFC" rx="2"/><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#E2E8F0"/>`;
+  if (!n) return s + `<text x="${W / 2}" y="${H / 2 + 4}" font-size="10" text-anchor="middle" fill="#7B8AA0">no data yet</text></svg>`;
+  if (n > 1) s += `<polyline points="${valid.map((q, i) => x(i) + ',' + y(q.z)).join(' ')}" fill="none" stroke="#94A3B8" stroke-width="1.4" stroke-linejoin="round"/>`;
   const last = valid[n - 1], lx = x(n - 1), ly = y(last.z);
   s += markShape(last.s, lx, ly, .8);
   return s + '</svg>';
 }
 /** Point shape by status: ● pass, ▲ warning, ✕ stop, ◆ learning/unchecked. */
 export function markShape(st, px, py, sc = 1) {
-  if (st === 'stop') { const d = 4.4 * sc; return `<path d="M${px - d} ${py - d}L${px + d} ${py + d}M${px + d} ${py - d}L${px - d} ${py + d}" stroke="#fff" stroke-width="${6 * sc}" stroke-linecap="round"/><path d="M${px - d} ${py - d}L${px + d} ${py + d}M${px + d} ${py - d}L${px - d} ${py + d}" stroke="#B42318" stroke-width="${2.6 * sc}" stroke-linecap="round"/>`; }
-  if (st === 'warn') { const d = 5.8 * sc; return `<path d="M${px} ${py - d}L${px + d * .92} ${py + d * .62}L${px - d * .92} ${py + d * .62}Z" fill="#F5A524" stroke="#8A4B00" stroke-width="${1.2 * sc}" stroke-linejoin="round"/>`; }
-  if (st === 'learning') { const d = 4.2 * sc; return `<path d="M${px} ${py - d}L${px + d} ${py}L${px} ${py + d}L${px - d} ${py}Z" fill="#fff" stroke="#6B7A8D" stroke-width="${1.6 * sc}"/>`; }
-  return `<circle cx="${px}" cy="${py}" r="${4 * sc}" fill="${st === 'res' ? '#3730A3' : '#0B5CAD'}" stroke="#fff" stroke-width="${1.4 * sc}"/>`;
+  // Stage 2 #9: a rejected (Stop) point is HOLLOW – it is left out of the statistics
+  if (st === 'stop') { const r = 5.2 * sc, d = 2.4 * sc; return `<circle cx="${px}" cy="${py}" r="${r}" fill="#fff" stroke="#DC2626" stroke-width="${1.8 * sc}"/><path d="M${px - d} ${py - d}L${px + d} ${py + d}M${px + d} ${py - d}L${px - d} ${py + d}" stroke="#DC2626" stroke-width="${1.6 * sc}" stroke-linecap="round"/>`; }
+  if (st === 'warn') { const d = 5.8 * sc; return `<path d="M${px} ${py - d}L${px + d * .92} ${py + d * .62}L${px - d * .92} ${py + d * .62}Z" fill="#F59E0B" stroke="#B45309" stroke-width="${1.2 * sc}" stroke-linejoin="round"/>`; }
+  if (st === 'learning') { const d = 4.2 * sc; return `<path d="M${px} ${py - d}L${px + d} ${py}L${px} ${py + d}L${px - d} ${py}Z" fill="#fff" stroke="#64748B" stroke-width="${1.6 * sc}"/>`; }
+  return `<circle cx="${px}" cy="${py}" r="${3.8 * sc}" fill="${st === 'res' ? '#475569' : '#1E293B'}" stroke="#fff" stroke-width="${1.2 * sc}"/>`;
 }
 
 /* ---------- gauge (per level, live) ---------- */
@@ -250,15 +251,21 @@ export function openDrawer(title, html) {
   return { el, close };
 }
 
-let toastWrap = null;
-export function toast(msg, kind = '', ms = 3200) {
+let toastWrap = null, toastTimer = null;
+/** ONE toast at a time (Stage 2 #7): a new message replaces the old one; repeated "updated from another device" messages merge. */
+export function toast(msg, kind = '', ms = 4000, key = '') {
   if (!toastWrap) { toastWrap = document.createElement('div'); toastWrap.className = 'toastwrap'; toastWrap.setAttribute('role', 'status'); toastWrap.setAttribute('aria-live', 'polite'); document.body.append(toastWrap); }
-  const t = document.createElement('div'); t.className = 'toast ' + kind;
+  const old = toastWrap.querySelector('.toast');
+  const merge = key && old && old.dataset.key === key;
+  const t = merge ? old : document.createElement('div');
+  t.className = 'toast ' + kind; t.dataset.key = key;
   t.innerHTML = (kind === 'err' ? I('triangle') : I('check-circle')) + '<span>' + esc(msg) + '</span>';
-  toastWrap.append(t);
-  while (toastWrap.children.length > 2) toastWrap.firstChild.remove();
-  setTimeout(() => t.remove(), ms);
+  if (!merge) { toastWrap.replaceChildren(t); }
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), Math.max(ms, kind === 'err' ? 6000 : 0));
 }
+/** Remove any toast (on a lab switch, so a message never leaks into another lab). */
+export function clearToasts() { clearTimeout(toastTimer); if (toastWrap) toastWrap.replaceChildren(); }
 /** Screen-reader announcement (verdict announced once on save). */
 export function announce(msg) {
   let r = document.getElementById('srLive');
@@ -268,13 +275,26 @@ export function announce(msg) {
 
 /* ---------- empty states: simple line art ---------- */
 const ART = {
-  flask: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke="#0F766E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="58" r="48" fill="#E8F4F2" stroke="none"/><path d="M62 20h26M66 20v24L46 82a6 6 0 0 0 5 9h48a6 6 0 0 0 5-9L84 44V20"/><path d="M53 70h44" /><circle cx="70" cy="80" r="3" fill="#F5A524" stroke="none"/><circle cx="82" cy="76" r="2" fill="#5B21B6" stroke="none"/><path d="M112 28l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" stroke="#F5A524"/></svg>`,
-  chart: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="22" y="16" width="106" height="78" rx="10" fill="#fff" stroke="#D0D7E2" stroke-width="2"/><rect x="30" y="40" width="90" height="30" fill="#EEF3F9"/><path d="M30 55h90" stroke="#0F766E" stroke-width="1.6" stroke-dasharray="4 4"/><path d="M36 58l14-8 12 6 14-10 12 8 14-4 12 6" stroke="#8795A8" stroke-width="2.4"/><circle cx="120" cy="56" r="4" fill="#0B5CAD"/></svg>`,
-  happy: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="44" fill="#EEF0FF"/><path d="M58 50l-6 6m0-6 6 6" stroke="#3730A3" stroke-width="0"/><circle cx="75" cy="56" r="26" fill="#fff" stroke="#3730A3" stroke-width="2.4"/><path d="m64 56 8 8 14-16" stroke="#3730A3" stroke-width="3"/><path d="M116 22l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" stroke="#F5A524" stroke-width="2.2"/></svg>`,
-  clip: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="46" fill="#F1EBFE"/><rect x="50" y="24" width="50" height="66" rx="8" fill="#fff" stroke="#5B21B6" stroke-width="2.4"/><rect x="64" y="18" width="22" height="12" rx="4" fill="#fff" stroke="#5B21B6" stroke-width="2.4"/><path d="M60 48h30M60 60h30M60 72h18" stroke="#8795A8" stroke-width="2.4"/></svg>`,
-  history: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="46" fill="#EEF1F6"/><circle cx="75" cy="56" r="26" fill="#fff" stroke="#4B5A6B" stroke-width="2.4"/><path d="M75 42v14l9 6" stroke="#0F766E" stroke-width="2.6"/></svg>`,
+  flask: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke="#0F766E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="58" r="48" fill="#F0FDFA" stroke="none"/><path d="M62 20h26M66 20v24L46 82a6 6 0 0 0 5 9h48a6 6 0 0 0 5-9L84 44V20"/><path d="M53 70h44" /><circle cx="70" cy="80" r="3" fill="#F59E0B" stroke="none"/><circle cx="82" cy="76" r="2" fill="#0F766E" stroke="none"/><path d="M112 28l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" stroke="#F59E0B"/></svg>`,
+  chart: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="22" y="16" width="106" height="78" rx="10" fill="#fff" stroke="#E2E8F0" stroke-width="2"/><rect x="30" y="40" width="90" height="30" fill="#F1F5F9"/><path d="M30 55h90" stroke="#0F766E" stroke-width="1.6" stroke-dasharray="4 4"/><path d="M36 58l14-8 12 6 14-10 12 8 14-4 12 6" stroke="#7B8AA0" stroke-width="2.4"/><circle cx="120" cy="56" r="4" fill="#15803D"/></svg>`,
+  happy: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="44" fill="#F1F5F9"/><path d="M58 50l-6 6m0-6 6 6" stroke="#475569" stroke-width="0"/><circle cx="75" cy="56" r="26" fill="#fff" stroke="#475569" stroke-width="2.4"/><path d="m64 56 8 8 14-16" stroke="#475569" stroke-width="3"/><path d="M116 22l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" stroke="#F59E0B" stroke-width="2.2"/></svg>`,
+  clip: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="46" fill="#F1F5F9"/><rect x="50" y="24" width="50" height="66" rx="8" fill="#fff" stroke="#0F766E" stroke-width="2.4"/><rect x="64" y="18" width="22" height="12" rx="4" fill="#fff" stroke="#0F766E" stroke-width="2.4"/><path d="M60 48h30M60 60h30M60 72h18" stroke="#7B8AA0" stroke-width="2.4"/></svg>`,
+  history: `<svg class="art" viewBox="0 0 150 110" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="75" cy="56" r="46" fill="#F1F5F9"/><circle cx="75" cy="56" r="26" fill="#fff" stroke="#475569" stroke-width="2.4"/><path d="M75 42v14l9 6" stroke="#0F766E" stroke-width="2.6"/></svg>`,
 };
 export function emptyState(art, title, text, btnHtml) {
   return `<div class="card empty">${ART[art] || ART.flask}${title ? `<h3>${esc(title)}</h3>` : ''}<p>${text}</p>${btnHtml || ''}</div>`;
 }
 export const whyLink = (topic, label = 'Why?') => `<button type="button" class="why" data-why="${esc(topic)}" ${label ? '' : 'aria-label="Why? Help"'}>${I('help', 'sm')}${esc(label)}</button>`;
+
+/**
+ * A plain sentence for an error (FIX_BATCH #1): rules denials from the server never show the raw
+ * "PERMISSION_DENIED: evaluation error at L75…" text.
+ */
+export function friendlyError(e) {
+  const code = (e && e.code) || '';
+  const msg = String((e && e.message) || e || '');
+  if (code === 'permission-denied' || /PERMISSION_DENIED|permission[- ]denied|insufficient permissions|evaluation error/i.test(msg))
+    return 'The server did not accept this change (your role or the lab\'s plan may not allow it). Nothing was changed by it.';
+  if (code === 'unavailable' || /offline|network/i.test(code)) return 'No connection to the server. Try again when you are online.';
+  return msg || 'Something went wrong';
+}

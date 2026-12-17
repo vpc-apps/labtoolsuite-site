@@ -100,26 +100,26 @@
   const point = r => ({ x: r.cv / r.tea * 100, y: Math.abs(r.bias) / r.tea * 100 });
   const offChart = r => { const p = point(r); return p.x > 50 || p.y > 100; };
 
-  const ZONES = ['#FDECEC', '#FBDCD4', '#FFF0CC', '#EAF2FB', '#D3E4F6', '#B4D1EE'];   // below 2, 2, 3, 4, 5, 6 sigma (same as .sg-z in site.css)
+  const ZONES = ['#FEF2F2', '#FBDCD4', '#FFF0CC', '#EAF2FB', '#D3E4F6', '#B4D1EE'];   // below 2, 2, 3, 4, 5, 6 sigma (same as .sg-z in site.css)
   const LINES = [2, 3, 4, 5, 6];
   function chart(results, width) {
     const W = Math.max(260, Math.min(680, Math.round(width))), H = Math.round(Math.min(420, W * 0.85));
     const L = 48, R = 16, T = 14, B = 66, pw = W - L - R, ph = H - T - B;
     const X = v => +(L + v / 50 * pw).toFixed(1), Y = v => +(T + ph - v / 100 * ph).toFixed(1);
-    const INK = '#1B2430', MUT = '#4B5A6B', PT = '#0B3B66';
+    const INK = '#0F172A', MUT = '#475569', PT = '#0B3B66';
     let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Method decision chart. ${results.map(r => `Level ${r.level}: sigma ${fmtSigma(r.sigma)}, ${r.band.name}`).join('. ')}." font-family="Inter,system-ui,sans-serif">`
       + `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="${ZONES[0]}"/>`
       + LINES.map((k, i) => `<path d="M${X(0)} ${Y(0)}V${Y(100)}L${X(100 / k)} ${Y(0)}Z" fill="${ZONES[i + 1]}"/>`).join('')
-      + LINES.map(k => `<line x1="${X(0)}" y1="${Y(100)}" x2="${X(100 / k)}" y2="${Y(0)}" stroke="#7A8899"/>`).join('');
+      + LINES.map(k => `<line x1="${X(0)}" y1="${Y(100)}" x2="${X(100 / k)}" y2="${Y(0)}" stroke="#64748B"/>`).join('');
     for (let v = 0; v <= 100; v += 20) s += `<text x="${L - 7}" y="${Y(v) + 4}" text-anchor="end" font-size="11.5" fill="${MUT}">${v}</text>`;
     for (let v = 0; v <= 50; v += 10) s += `<text x="${X(v)}" y="${H - B + 37}" text-anchor="middle" font-size="11.5" fill="${MUT}">${v}</text>`;
     s += `<text x="${L + pw / 2}" y="${H - 8}" text-anchor="middle" font-size="12.5" font-weight="600" fill="${INK}">CV as % of TEa</text>`
       + `<text transform="translate(13 ${T + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12.5" font-weight="600" fill="${INK}">Bias as % of TEa</text>`;
     LINES.forEach(k => {                                         // line labels sit under the plot, where no mark can cover them
       const x = X(100 / k);
-      s += `<line x1="${x}" x2="${x}" y1="${Y(0)}" y2="${Y(0) + 6}" stroke="#7A8899"/><text x="${x}" y="${Y(0) + 19}" text-anchor="middle" font-size="12" font-weight="700" fill="${INK}">${k}σ</text>`;
+      s += `<line x1="${x}" x2="${x}" y1="${Y(0)}" y2="${Y(0) + 6}" stroke="#64748B"/><text x="${x}" y="${Y(0) + 19}" text-anchor="middle" font-size="12" font-weight="700" fill="${INK}">${k}σ</text>`;
     });
-    s += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#8795A8"/>`;
+    s += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#7B8AA0"/>`;
     const placed = [];
     results.forEach(r => {
       const p = point(r), off = offChart(r), x = X(Math.min(50, p.x)), y = Y(Math.min(100, p.y));

@@ -19,11 +19,59 @@ export const clock = {
   set: d => { _now = d ? new Date(d) : null; },
 };
 
-/** Local calendar date 'YYYY-MM-DD'. */
-export function localDate(d) { d = d || clock.now(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
-/** Local time 'HH:MM'. */
-export function localTime(d) { d = d || clock.now(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+/* ---------- the lab's time zone (FIX_BATCH #7) ----------
+   Moments are stored as ISO time stamps (UTC, e.g. signedAt, closedAt, amendment.at). Whenever such a moment is SHOWN or
+   USED AS A DAY (report dates, "closed on", grouping by month) it is turned into the lab's local calendar day, never by
+   cutting the UTC string (that gave the wrong day between 00:00 and 05:30 in India). The lab's IANA time zone is stored
+   on the lab (lab.timeZone, set from the browser when the lab is created); without one the browser's own zone is used. */
+let _tz = null;
+export const labTimeZone = {
+  get: () => _tz,
+  /** Set the zone used for "today" and for showing stamps; invalid names are ignored (browser zone). */
+  set: tz => { _tz = null; if (tz && typeof tz === 'string') { try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); _tz = tz; } catch (e) { _tz = null; } } },
+};
+export function browserTimeZone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+const _fmtCache = {};
+function zoneParts(d, tz) {
+  const f = _fmtCache[tz] || (_fmtCache[tz] = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
+  const o = {}; for (const p of f.formatToParts(d)) o[p.type] = p.value;
+  return { y: o.year, m: o.month, d: o.day, h: o.hour === '24' ? '00' : o.hour, mi: o.minute };
+}
+/** Local calendar date 'YYYY-MM-DD'. With a Date: that Date's browser-local day (date arithmetic). Without: today in the lab's zone. */
+export function localDate(d, tz) {
+  if (!d && (tz || _tz)) { const p = zoneParts(clock.now(), tz || _tz); return p.y + '-' + p.m + '-' + p.d; }
+  d = d || clock.now(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+/** Local time 'HH:MM' (now: in the lab's zone). */
+export function localTime(d, tz) {
+  if (!d && (tz || _tz)) { const p = zoneParts(clock.now(), tz || _tz); return p.h + ':' + p.mi; }
+  d = d || clock.now(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
 export const nowStamp = () => clock.now().toISOString();
+/**
+ * The lab's local calendar day of a stored moment: '2026-11-30T19:00:00.000Z' → '2026-12-01' in Asia/Kolkata.
+ * A plain day ('YYYY-MM-DD') is returned as it is. tz: IANA zone (default: the lab's zone, else the browser's).
+ */
+export function dayOf(stamp, tz) {
+  const s = String(stamp == null ? '' : stamp);
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (isNaN(d)) return s.slice(0, 10);
+  const z = tz || _tz;
+  if (z) { const p = zoneParts(d, z); return p.y + '-' + p.m + '-' + p.d; }
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+/** The lab's local 'HH:MM' of a stored moment. */
+export function timeOf(stamp, tz) {
+  const d = new Date(String(stamp || ''));
+  if (isNaN(d)) return '';
+  const z = tz || _tz;
+  if (z) { const p = zoneParts(d, z); return p.h + ':' + p.mi; }
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+/** The lab's local month 'YYYY-MM' of a stored moment or a day. */
+export const monthOfStamp = (stamp, tz) => dayOf(stamp, tz).slice(0, 7);
 export const monthOf = d => String(d || '').slice(0, 7);
 
 export function addDays(dateStr, n) {

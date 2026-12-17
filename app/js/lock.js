@@ -1,7 +1,7 @@
 /* Lab QC – month lock in the UI: before a change lands in a signed month, ask for the amendment reason.
    The change is never refused (DESIGN 12.1 #8): it is saved and recorded as "Amended after sign-off". */
 import { R } from './repo.js';
-import { esc, monthName, fmtDate } from './util.js';
+import { esc, monthName, fmtDate, dayOf } from './util.js';
 import { askReason } from './ui.js';
 
 export const AMEND_REASONS = ['Result found later (paper log)', 'Typed on the wrong day', 'Correction after the review', 'Entered on a device that was offline'];
@@ -24,7 +24,7 @@ export async function amendReasonFor(dates, what) {
   const who = rv && rv.signedBy ? (rv.signedBy.name || rv.signedBy.initials || '') : '';
   const reason = await askReason({
     title: `${monthName(ms[0])} is signed`,
-    text: `${esc(what || 'This change')} goes into ${esc(ms.map(monthName).join(' and '))}, which was signed${who ? ' by ' + esc(who) : ''}${rv && rv.signedAt ? ' on ' + esc(fmtDate(rv.signedAt.slice(0, 10), R.fmt())) : ''}. It will be saved and shown on the review and the report as <b>Amended after sign-off</b>.`,
+    text: `${esc(what || 'This change')} goes into ${esc(ms.map(monthName).join(' and '))}, which was signed${who ? ' by ' + esc(who) : ''}${rv && rv.signedAt ? ' on ' + esc(fmtDate(dayOf(rv.signedAt), R.fmt())) : ''}. It will be saved and shown on the review and the report as <b>Amended after sign-off</b>.`,
     label: 'Reason for the amendment', reasons: AMEND_REASONS, okLabel: 'Save as amendment', placeholder: 'Why is this month being changed after sign-off?',
   });
   return reason ? { reason } : null;

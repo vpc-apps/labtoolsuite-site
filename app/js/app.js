@@ -1,7 +1,7 @@
 /* Lab QC app – boot, hash router and app shell (desktop sidebar, phone bottom bar). */
 import { R } from './repo.js';
 import { esc, $, $$, initialsOf, monthName } from './util.js';
-import { I, iconSprite, logoMark, logo, toast, openModal } from './ui.js';
+import { I, iconSprite, logoMark, logo, toast, clearToasts, openModal } from './ui.js';
 import { openStops } from './domain.js';
 import { openWhy, maybeTour } from './screens/help.js';
 import { openEntry } from './screens/entry.js';
@@ -23,15 +23,17 @@ import { userInfo, verifyBanner, resendVerification, checkVerified, openFeedback
 import { localDate } from './util.js';
 import { seatBanner } from './screens/plan.js';
 import { ROLE_LABEL } from './members.js';
+import { pickOperator } from './screens/operator.js';
+import { friendlyError } from './ui.js';
 
 const ROUTES = {
   today: { s: Today, nav: 'today', title: 'Today' },
-  enter: { s: Today, nav: 'enter', title: 'Enter QC' },
+  enter: { s: Grid, nav: 'enter', title: 'Enter QC' },
   fixes: { s: Fixes, nav: 'fixes', title: 'Fixes' },
   fix: { s: Fixes, nav: 'fixes', title: 'Fix steps' },
   charts: { s: Charts, nav: 'charts', title: 'Charts' },
   test: { s: TestPage, nav: 'charts', title: 'Test' },
-  grid: { s: Grid, nav: 'enter', title: 'Grid entry' },
+  grid: { s: Grid, nav: 'enter', title: 'Enter QC' },
   settings: { s: Settings, nav: 'settings', title: 'Settings' },
   reports: { s: Settings, nav: 'reports', title: 'Reports', sec: 'reports' },
   review: { s: MonthReview, nav: 'review', title: 'Review' },
@@ -54,10 +56,10 @@ const ctx = {
   go, render: () => render(),
   openEntry: (testId, opts) => openEntry(ctx, testId, opts),
   why: topic => openWhy(topic),
-  enterSandbox: async () => { await R.enterSandbox(buildSample); go('today'); toast('Sample lab opened – practice data only'); },
+  enterSandbox: async () => { clearToasts(); await R.enterSandbox(buildSample); go('today'); toast('Sample lab opened – practice data only'); },
   exitSandbox: async () => {
     if (R.sampleOnly) { location.href = '/app/'; return; }   // no account: back to the app entry (log in or sign up)
-    await R.exitSandbox(); go(R.lab ? 'today' : 'welcome'); toast('Sample lab closed. Back to your own lab.');
+    clearToasts(); await R.exitSandbox(); go(R.lab ? 'today' : 'welcome'); toast('Sample lab closed. Back to your own lab.');
   },
 };
 
@@ -78,16 +80,30 @@ function updateSync() {
   document.querySelectorAll('[data-sync-short]').forEach(el => { el.textContent = s.short || ''; el.dataset.state = s.cls; });
 }
 
+/** Technicians see only what they can act on (Stage 2 #6): no setup, pricing, target prompts, review reminders, email-confirm. */
+export const isTech = () => !!(R.cloud && !R.sandbox && R.home && R.role() === 'technician');
+/** "Entered by" person: initials + name from the operator list when known. */
+function operatorInfo() {
+  const ini = R.operator();
+  const st = ini ? (R.db.staff || []).find(x => x.initials === ini && x.active !== false) : null;
+  return { ini, name: (st && st.name) || ini || '' };
+}
 function sidebar(nav, stopsN, rvDue) {
-  const it = (id, ic, t, extra = '', path) => `<a class="nv ${nav === id ? 'on' : ''}" href="#/${path || id}" ${nav === id ? 'aria-current="page"' : ''}>${I(ic)}${t}${extra}</a>`;
+  const it = (id, ic, t, extra = '', path) => `<a class="nv ${nav === id ? 'on' : ''}" href="#/${path || id}" ${nav === id ? 'aria-current="page"' : ''}>${I(ic)}<span class="nv-t">${t}</span>${extra}</a>`;
   const lab = R.lab || { name: 'My lab' };
-  const op = R.operator();
+  const ss = syncState();
   return `<aside class="sb" aria-label="Main navigation">${logo('Lab QC')}
-    <a class="labsw ${R.sandbox ? 'sbx' : ''}" href="#/settings/lab"><span class="av">${esc(initialsOf(lab.name).slice(0, 2) || 'L')}</span><span><b>${esc(lab.name)}</b><small class="sync" data-sync data-state="${syncState().cls}">${esc(syncState().t)}</small></span></a>
-    <div class="sbh">DAILY</div>${it('today', 'home', 'Today')}<a class="nv ${nav === 'enter' ? 'on' : ''}" href="#/enter" data-enter-nav>${I('plus')}Enter QC</a>${it('fixes', 'wrench', 'Fixes', stopsN ? `<span class="bdg" aria-label="${stopsN} open">${stopsN}</span>` : '').replace('<a ', '<a data-tour="fixes" ')}
-    <div class="sbh">WEEKLY · MONTHLY</div>${it('charts', 'chart', 'Charts')}${it('review', 'clip', 'Review', rvDue ? `<span class="dot" role="img" aria-label="${esc(rvDue)}" title="${esc(rvDue)}"></span>` : '')}${it('reports', 'file', 'Reports')}
-    <div class="grow"></div>${it('settings', 'sliders', 'Settings')}${it('help', 'help', 'Help')}<a class="nv" href="#" data-feedback>${I('note')}Feedback</a>
-    <div class="me"><div class="av">${esc(op || '?')}</div><div><b>${op ? esc(op) : 'Who is entering?'}</b><small>${op ? 'Entering QC' : 'Pick your initials'}</small></div><button data-op>Change</button></div></aside>`;
+    <a class="labsw ${R.sandbox ? 'sbx' : ''}" href="#/settings/lab"><span class="av">${esc(initialsOf(lab.name).slice(0, 2) || 'L')}</span><span class="lab-tx"><b>${esc(lab.name)}</b><small class="sync" data-sync data-state="${ss.cls}">${esc(ss.t)}</small></span></a>
+    <nav class="nvg" aria-label="Daily">${it('today', 'home', 'Today')}<a class="nv ${nav === 'enter' ? 'on' : ''}" href="#/enter" data-enter-nav ${nav === 'enter' ? 'aria-current="page"' : ''}>${I('plus')}<span class="nv-t">Enter QC</span><kbd aria-hidden="true">N</kbd></a>${it('fixes', 'wrench', 'Fixes', stopsN ? `<span class="bdg" aria-label="${stopsN} open">${stopsN}</span>` : '').replace('<a ', '<a data-tour="fixes" ')}</nav>
+    <div class="sbh">Monthly</div><nav class="nvg" aria-label="Monthly">${it('charts', 'chart', 'Charts')}${it('review', 'clip', 'Review &amp; sign', rvDue ? `<span class="dot" role="img" aria-label="${esc(rvDue)}" title="${esc(rvDue)}">${esc(rvDue.split(' ')[0].slice(0, 3))}</span>` : '')}${it('reports', 'file', 'Reports')}</nav>
+    <div class="grow"></div><div class="sb-foot">${it('settings', 'sliders', 'Settings')}${it('help', 'help', 'Help')}<a class="nv" href="#" data-feedback>${I('note')}<span class="nv-t">Feedback</span></a></div></aside>`;
+}
+function topBar(route, lab, ss) {
+  const op = operatorInfo();
+  const sync = R.cloud && !R.sandbox ? `<span class="syncpill" data-sync-short data-state="${ss.cls}" aria-hidden="true">${esc(ss.short || '')}</span><span class="syncdot" data-syncdot data-state="${ss.cls}" role="img" aria-label="${esc(ss.t)}" title="${esc(ss.t)}"></span>` : '';
+  return `<header class="topbar"><span class="tb-mark">${logoMark(28)}</span><div class="ttl">${esc(route.title)}<small>${esc(lab.name || '')}</small></div><span class="sp"></span>${sync}
+    <button type="button" class="opchip ${op.ini ? '' : 'none'}" data-op aria-label="Entered by ${esc(op.ini ? op.name : 'nobody picked')}. Change (Ctrl+U)"><span class="op-av" aria-hidden="true">${esc(op.ini || '?')}</span><span class="op-tx"><small>Entered by</small><b>${esc(op.ini ? op.name : 'Pick your initials')}</b></span>${I('chev-d', 'sm')}</button>
+    <button class="icon-btn" data-go="help" aria-label="Help">${I('help')}</button></header>`;
 }
 function bottomBar(nav, stopsN, rvDue) {
   const it = (id, ic, t, extra = '', path) => `<a class="${nav === id ? 'on' : ''}" href="#/${path || id}" ${nav === id ? 'aria-current="page"' : ''}>${I(ic, 'lg')}${t}${extra}</a>`;
@@ -103,8 +119,29 @@ function ribbon() {
   return `<div class="ribbon" role="note">${I('spark', 'sm')}<b>SAMPLE LAB</b><span class="rb-l">– practice data, never mixed with your own lab</span><button class="btn" data-exit-sandbox>${I('logout', 'sm')}Exit sample lab</button></div>`;
 }
 
+/**
+ * At most ONE banner on a screen (Stage 2 #5). Priority: lab being deleted > read-only login > (Today) open Stop >
+ * plan grace period > confirm email. Whatever is not shown as the banner goes into "Needs attention" on Today.
+ */
+export function bannerPlan(routeName, stopsN) {
+  const del = deletingBanner(), seat = seatBanner(), ro = R.readOnly && R.cloud && !R.sandbox && R.home ? R.readOnly() : false;
+  const verify = isTech() ? '' : verifyBanner();
+  const rest = [];
+  let top = '', stopInBanner = false;
+  if (del) top = del;
+  else if (ro && seat) top = seat;
+  else if (routeName === 'today' && stopsN) stopInBanner = true;
+  else if (seat) top = seat;
+  else if (verify) top = verify;
+  if (top !== seat && seat && !ro) rest.push('grace');
+  if (top !== verify && verify) rest.push('verify');
+  if (routeName === 'today' && stopsN && !stopInBanner) rest.push('stop');
+  return { top, stopInBanner, rest };
+}
+const shell = { banner: null };
+export const bannerState = () => shell.banner || { top: '', stopInBanner: true, rest: [] };
+
 let current = null;
-let enterOpenedFor = null;   // #/enter opens the entry sheet once per visit, not on every re-render
 export function render() {
   const r = parseHash();
   // first run: no lab yet → Welcome (the sample lab always has one)
@@ -114,17 +151,19 @@ export function render() {
   if (r.name === 'review' && r.id && !/^\d{4}-\d{2}$/.test(r.id)) r.id = null;
   const app = $('#app');
   document.body.classList.toggle('has-ribbon', R.sandbox);
+  document.body.dataset.view = route.full ? r.name : route.nav;
   const stopsN = R.lab ? openStops(R.db, R.evs()).length : 0;
-  const rem = R.lab ? reviewReminder(R.db, R.today()) : {};
+  const rem = R.lab && !isTech() ? reviewReminder(R.db, R.today()) : {};
   const rvDue = rem.overdue ? monthName(rem.card) + ' is not signed yet' : '';
   if (route.full) {
-    app.innerHTML = ribbon() + verifyBanner() + '<div id="main"></div>';
+    shell.banner = { top: verifyBanner(), stopInBanner: false, rest: [] };
+    app.innerHTML = ribbon() + (isTech() ? '' : verifyBanner()) + '<div id="main"></div>';
   } else {
     const lab = R.lab || {};
     const ss = syncState();
-    app.innerHTML = ribbon() + deletingBanner() + seatBanner() + verifyBanner() + `<div class="app">${sidebar(route.nav, stopsN, rvDue)}<div class="app-main">
-      <header class="mtop">${logoMark(30)}<div class="ttl">${esc(route.title)}<small>${esc(lab.name || '')}</small></div><span class="sp"></span>${R.cloud && !R.sandbox ? `<span class="syncpill" data-sync-short data-state="${ss.cls}" aria-hidden="true">${esc(ss.short || '')}</span><span class="syncdot" data-syncdot data-state="${ss.cls}" role="img" aria-label="${esc(ss.t)}" title="${esc(ss.t)}"></span>` : ''}
-      <button class="icon-btn" data-go="help" aria-label="Help">${I('help')}</button><button class="av" data-op aria-label="Who is entering QC">${esc(R.operator() || '?')}</button></header>
+    shell.banner = bannerPlan(r.name, stopsN);
+    app.innerHTML = ribbon() + `<div class="app">${sidebar(route.nav, stopsN, rvDue)}<div class="app-main">
+      ${topBar(route, lab, ss)}${shell.banner.top ? `<div class="bannerbox">${shell.banner.top}</div>` : ''}
       <main id="main" tabindex="-1"></main>${bottomBar(route.nav, stopsN, rvDue)}</div></div>`;
   }
   document.title = route.title + ' · Lab QC';
@@ -132,36 +171,19 @@ export function render() {
   const main = $('#main');
   try { route.s.render(main, Object.assign({}, r, { sec: r.name === 'reports' ? 'reports' : r.id }), ctx); }
   catch (e) { console.error(e); main.innerHTML = `<div class="pg"><div class="note stop">${I('triangle')}<span>Something went wrong showing this page: ${esc(e.message)}</span></div></div>`; }
-  if (r.name === 'enter' && enterOpenedFor !== location.hash) { enterOpenedFor = location.hash; setTimeout(() => ctx.openEntry(r.id || null, { fromNav: true }), 0); }
   if (!route.full) maybeTour();
 }
 
-export async function pickOperator() {
-  const staff = R.db.staff.filter(s => s.active !== false);
-  const cur = R.operator();
-  const body = `<p class="muted" style="margin-bottom:12px">Every QC check is stamped with these initials. Saved on this device only – each bench PC remembers its own.</p>
-    <div class="ops" id="opPick">${staff.map(s => `<button class="op ${s.initials === cur ? 'on' : ''}" data-i="${esc(s.initials)}" title="${esc(s.name || s.initials)}">${esc(s.initials)}</button>`).join('')}</div>
-    <div class="field" style="margin-top:14px"><label for="opNew">Add initials</label><div class="row"><input id="opNew" class="inp" style="max-width:140px;text-transform:uppercase" maxlength="4" placeholder="e.g. RK"><input id="opName" class="inp" style="max-width:220px" placeholder="Name (optional)" aria-label="Name (optional)"></div></div>`;
-  let chosen = cur;
-  const v = await openModal({
-    title: 'Who is entering QC?', body,
-    actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Use these initials', cls: 'pri', value: 'ok' }],
-    onOpen: el => el.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { chosen = b.dataset.i; el.querySelectorAll('[data-i]').forEach(x => x.classList.toggle('on', x === b)); el.querySelector('#opNew').value = ''; }),
-    collect: el => ({ ini: el.querySelector('#opNew').value.trim(), name: el.querySelector('#opName').value.trim() }),
-  });
-  if (!v || v === 'cancel') return;
-  if (v.ini) { const s = await R.addStaff(v.ini, v.name); chosen = s.initials; }
-  if (chosen) { R.setOperator(chosen); toast('Entering as ' + chosen); render(); }
-}
+export { pickOperator };
 
 /* ---------- global events ---------- */
 document.addEventListener('click', async e => {
   const t = e.target;
   const g = t.closest('[data-go]'); if (g) { e.preventDefault(); go(g.dataset.go); return; }
   const w = t.closest('[data-why]'); if (w) { e.preventDefault(); openWhy(w.dataset.why); return; }
-  const en = t.closest('[data-enter]'); if (en) { e.preventDefault(); ctx.openEntry(en.dataset.enter || null); return; }
-  if (t.closest('[data-enter-nav]')) { e.preventDefault(); ctx.openEntry(null, { fromNav: true }); return; }
-  if (t.closest('[data-op]')) { e.preventDefault(); pickOperator(); return; }
+  const en = t.closest('[data-enter]'); if (en) { e.preventDefault(); if (en.dataset.enter) ctx.openEntry(en.dataset.enter); else go('enter'); return; }
+  if (t.closest('[data-enter-nav]')) { e.preventDefault(); go('enter'); return; }
+  if (t.closest('[data-op]')) { e.preventDefault(); await pickOperator(); render(); return; }
   if (t.closest('[data-exit-sandbox]')) { e.preventDefault(); ctx.exitSandbox(); return; }
   if (t.closest('[data-reload]')) { location.reload(); return; }
   if (t.closest('[data-feedback]')) { e.preventDefault(); openFeedback(); return; }
@@ -173,8 +195,18 @@ document.addEventListener('click', async e => {
   if (ol) { e.preventDefault(); dismissOffer(ol.dataset.offerLater); toast('OK. You can bring it in later from Settings → Import.'); render(); return; }
   if (t.closest('[data-skip]')) { const m = $('#main'); if (m) { m.setAttribute('tabindex', '-1'); m.focus(); } return; }
 });
-window.addEventListener('hashchange', () => { if (!/^#\/enter/.test(location.hash)) enterOpenedFor = null; render(); window.scrollTo(0, 0); });
-window.addEventListener('unhandledrejection', e => { console.error(e.reason); toast((e.reason && e.reason.message) || 'Something went wrong', 'err', 5000); });
+let booted = false;   // a link clicked while "Opening your lab…" is shown must not render a screen before the lab is open
+window.addEventListener('hashchange', () => { if (!booted) return; render(); window.scrollTo(0, 0); });
+/* keyboard: N = Enter QC, Ctrl+U = change who is entering (Stage 2 #3/#14); never while typing or with a dialog open */
+document.addEventListener('keydown', async e => {
+  if (!booted || e.defaultPrevented) return;
+  const tg = e.target, typing = tg && (/^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable);
+  const overlay = document.querySelector('.modal,.sheet,.drawer');
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'u' || e.key === 'U')) { if (overlay) return; e.preventDefault(); await pickOperator(); render(); return; }
+  if (typing || overlay || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === 'n' || e.key === 'N') && R.lab && !/^#\/(enter|grid|wizard|welcome)/.test(location.hash)) { e.preventDefault(); go('enter'); }
+});
+window.addEventListener('unhandledrejection', e => { console.error(e.reason); toast(friendlyError(e.reason), 'err', 6000); });
 
 /* ---------- boot ----------
    /app/?sample=1  → the sample lab, no account needed (nothing leaves the browser)
@@ -257,9 +289,10 @@ async function openCloud() {
     fatal('Lab QC could not start', 'Something went wrong while opening your lab (' + esc(e.code || e.message || 'error') + '). Please try again.');
     return;
   }
-  R.onChange(info => { if (info.external) { render(); if (!info.initial) toast(R.cloud && !R.sandbox ? 'Updated from another device or tab' : 'Updated from another tab'); } });
+  R.onChange(info => { if (info.external) { render(); if (!info.initial) toast(R.cloud && !R.sandbox ? 'Updated from another device or tab' : 'Updated from another tab', '', 3200, 'external'); } });
   window.addEventListener('online', () => { online = true; updateSync(); if (R.cloud && !R.sandbox) toast('Back online. Syncing your changes…'); });
   window.addEventListener('offline', () => { online = false; updateSync(); if (R.cloud && !R.sandbox) toast('You are offline. Keep working – changes sync when you are back online.', '', 5000); });
+  booted = true;
   render();
   window.LabQCApp = { R, go, render, ctx };
 })();

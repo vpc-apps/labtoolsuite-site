@@ -2,7 +2,7 @@
    The audit log is insert-only. In the cloud it is read on demand (one read per entry), not kept in memory.
    The CSV download stays in Backup & export on every plan (export is never limited). */
 import { R } from '../repo.js';
-import { esc, $, fmtDate } from '../util.js';
+import { esc, $, fmtDate, timeOf, dayOf } from '../util.js';
 import { I, whyLink, emptyState } from '../ui.js';
 import { featureCard } from './plan.js';
 
@@ -25,7 +25,7 @@ export function auditPage(body, ctx) {
     const box = $('#auList', body);
     if (!all.length) { box.innerHTML = emptyState('history', 'No entries yet', 'Changes appear here as soon as anything is entered or changed.'); return; }
     if (!rows.length) { box.innerHTML = '<p class="help" style="margin-top:12px">No entries match.</p>'; return; }
-    box.innerHTML = `<div class="tblwrap"><table class="autbl"><caption class="sr">Audit log entries</caption><thead><tr><th scope="col">When</th><th scope="col">By</th><th scope="col">What</th></tr></thead><tbody>${rows.slice(0, shown).map(e => `<tr><td class="nowrap">${esc(fmtDate(String(e.at || '').slice(0, 10), R.fmt()))} <span class="muted">${esc(String(e.at || '').slice(11, 16))}</span></td><td>${esc(e.by || '–')}</td><td>${esc(e.summary || e.action + ' ' + e.entity)}</td></tr>`).join('')}</tbody></table></div>
+    box.innerHTML = `<div class="tblwrap"><table class="autbl"><caption class="sr">Audit log entries</caption><thead><tr><th scope="col">When</th><th scope="col">By</th><th scope="col">What</th></tr></thead><tbody>${rows.slice(0, shown).map(e => `<tr><td class="nowrap">${esc(fmtDate(dayOf(e.at), R.fmt()))} <span class="muted">${esc(timeOf(e.at))}</span></td><td>${esc(e.by || '–')}</td><td>${esc(e.summary || e.action + ' ' + e.entity)}</td></tr>`).join('')}</tbody></table></div>
       <p class="help" style="margin-top:8px">${rows.length > shown ? `Showing ${shown} of ${rows.length}. <button class="linkbtn" id="auMore">Show more</button>` : `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`}</p>`;
     const more = $('#auMore', body); if (more) more.onclick = () => { shown += PAGE; draw(); };
   };

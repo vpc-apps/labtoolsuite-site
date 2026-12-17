@@ -1,0 +1,33 @@
+/* Lab Tool Suite – ONE set of design tokens for the website (css/site.css) and the app (app/css/app.css).
+   Stage 2 redesign (UX_UI_REVIEW_2026-12-17.md §5): self-hosted Inter (OFL, fonts/OFL.txt), 7 type sizes,
+   weights 400/500/600, slate neutrals + one teal brand; status colours (pass/warn/stop/res) are used ONLY for status.
+   Contrast (WCAG 2.x, measured by tests/a11y_check.py): ink 17.9:1, muted 7.6:1, subtle 4.8:1 on white,
+   pass 5.0:1, warn on warn-tint 4.8:1, white on stop 6.5:1, res on res-tint 6.9:1, brand-ink on brand-tint 7.3:1. */
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url("../fonts/inter-latin.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url("../fonts/inter-latin-ext.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+:root{
+  --font:Inter,"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  /* type scale (px): 12 13 14 16 20 24 30 */
+  --fs-xs:12px;--fs-sm:13px;--fs-base:14px;--fs-md:16px;--fs-lg:20px;--fs-xl:24px;--fs-2xl:30px;
+  /* neutrals (slate) */
+  --ink:#0F172A;--ink-2:#334155;--muted:#475569;--subtle:#64748B;
+  --line:#E2E8F0;--line-2:#EEF2F6;--field:#7B8AA0;--bg:#F8FAFC;--surface:#FFFFFF;--hover:#F1F5F9;
+  /* brand */
+  --brand:#0F766E;--brand-hover:#115E59;--brand-tint:#F0FDFA;--brand-ink:#115E59;--focus:#0F766E;
+  /* status – reserved, never decoration */
+  --pass:#15803D;--pass-tint:#F0FDF4;
+  --warn:#B45309;--warn-tint:#FFFBEB;--warn-line:#F59E0B;
+  --stop:#B91C1C;--stop-tint:#FEF2F2;--stop-line:#DC2626;
+  --res:#475569;--res-tint:#F1F5F9;
+  /* spacing (4-pt) and shape */
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;
+  --r-sm:6px;--r:8px;--r-lg:12px;
+  --sh:0 1px 2px rgba(15,23,42,.05);
+  --sh-pop:0 12px 32px -8px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.06);
+  /* names used by the older stylesheets (same values) */
+  --teal:var(--brand);--teal-d:var(--brand-hover);--teal-t:var(--brand-tint);--vio:var(--brand);--vio-t:var(--hover);--sun:var(--warn-line);--sun-t:var(--warn-tint);
+  --mut:var(--muted);--card:var(--surface);--line2:var(--line-2);--inp:var(--field);
+  --pass-t:var(--pass-tint);--warn-t:var(--warn-tint);--warn-s:var(--warn-line);--stop-s:var(--stop);--stop-t:var(--stop-tint);
+  --res-t:var(--res-tint);--learn:var(--muted);--learn-t:var(--hover);--band:var(--hover);
+  --sh1:var(--sh);--sh2:0 1px 2px rgba(15,23,42,.05),0 6px 16px -6px rgba(15,23,42,.10);--sh3:var(--sh-pop);
+}

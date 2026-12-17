@@ -109,5 +109,9 @@
   }
   $('#go').onclick = run;
   $('#printBtn').onclick = () => window.print();
-  run();
+  // the example is a placeholder; it fills the box only when asked, so it never mixes with your numbers (FIX_BATCH #12)
+  const EXAMPLE = '101.2, 99.8, 100.4, 98.7, 102.1, 100.9, 99.2, 101.6, 100.1, 98.9, 99.5, 101.0, 100.6, 99.9, 102.4, 100.2, 98.4, 101.3, 99.7, 100.8';
+  const ex = $('#exBtn');
+  if (ex) ex.onclick = () => { $('#vals').value = EXAMPLE; if (!$('#unit').value) $('#unit').value = 'mg/dL'; run(); };
+  if ($('#vals').value.trim()) run();
 })(typeof window !== 'undefined' ? window : globalThis);

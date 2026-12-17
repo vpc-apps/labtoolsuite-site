@@ -115,6 +115,7 @@ export function render(main, params, ctx) {
         <div class="grid3" style="margin-top:14px"><div class="field"><label for="cProd">Product <span class="muted" style="font-weight:500">(optional)</span></label><input class="inp" id="cProd" value="${esc(c.product)}" placeholder="e.g. Lyphochek Assayed"></div>
           <div class="field"><label for="cLot">Lot number</label><input class="inp" id="cLot" value="${esc(c.lotNo)}" placeholder="e.g. 4521" autocomplete="off"></div>
           <div class="field"><label for="cExp">Expiry date</label><input class="inp" type="date" id="cExp" value="${esc(c.expiry)}"></div></div>
+        ${D.lotExpiredOn(c.expiry, localDate()) ? `<div class="note stop" style="margin-top:12px" id="cExpNote" role="alert">${I('triangle')}<div><b>This lot expired on ${esc(fmtDate(c.expiry, fmt))}.</b> Check the date on the bottle. Results on an expired control are not reliable – use a lot that is in date. If you must set it up anyway, say why (kept in the audit log):<div class="tags" style="margin-top:8px" role="group" aria-label="Reason for an expired lot">${['Expiry date entered wrong – will correct', 'Entering past results only', 'Approved by supervisor'].map(r => `<button type="button" class="tag ${c.expiredReason === r ? 'on' : ''}" aria-pressed="${c.expiredReason === r}" data-expr="${esc(r)}">${esc(r)}</button>`).join('')}</div></div></div>` : ''}
         <div class="field" style="margin-top:16px"><span class="lbl">Levels</span><div class="tchips" role="radiogroup" aria-label="Levels">${D.LEVEL_PRESETS.map(p => `<button class="tchip ${c.preset === p.id ? 'on' : ''}" role="radio" aria-checked="${c.preset === p.id}" data-preset="${p.id}">${esc(p.label)}</button>`).join('')}</div>
           <div class="lvnames">${c.levels.map((n, i) => `<input class="inp" data-lvn="${i}" value="${esc(n)}" aria-label="Level ${i + 1} name">`).join('')}</div>
           ${c.levels.length >= 3 ? `<span class="help">${I('info', 'xs')} 3 levels: the 3-level rule set (2of3-2s, 3-1s, 6x) is chosen automatically.</span>` : ''}</div></div>` : ''}`;
@@ -132,7 +133,7 @@ export function render(main, params, ctx) {
         <details class="adv paste"><summary><span style="display:inline-flex;gap:8px;align-items:center">${I('clipboard-paste', 'sm')}Paste from the insert or Excel</span>${I('chev-d')}</summary><div><p class="help" style="margin-bottom:8px">One row per test and level, in the order shown above: <code>mean low high</code> (tabs, spaces or semicolons). The mean may be left out: <code>low high</code>.</p><textarea class="inp" id="pasteBox" rows="4" placeholder="100\t94\t106\n250\t238\t262"></textarea><button class="btn sec sm" id="pasteGo" style="margin-top:8px">Fill the rows</button></div></details>
         <p class="help" style="margin-top:12px">${I('check-circle', 'xs')} Each row is saved as you type. You can finish with some rows empty – those tests start in Learning.</p>`;
     } else if (t.src === 'learn') {
-      body = `<div class="learnbox"><div>${ring(0, 20, 64, 6, '0/20', '#6B7A8D', '#E3E8EF')}</div><div><b style="font-size:16px">We learn your targets from your own runs</b><p class="muted" style="margin-top:4px">Enter QC as usual. After 20 runs we show “Your own targets are ready – review and lock them in”. Runs are counted, not days, so weekly labs are not stuck for months.</p></div></div>
+      body = `<div class="learnbox"><div>${ring(0, 20, 64, 6, '0/20', '#64748B', '#E2E8F0')}</div><div><b style="font-size:16px">We learn your targets from your own runs</b><p class="muted" style="margin-top:4px">Enter QC as usual. After 20 runs we show “Your own targets are ready – review and lock them in”. Runs are counted, not days, so weekly labs are not stuck for months.</p></div></div>
         <div class="bigwarn">${I('triangle', 'lg')}<span>Results are recorded but NOT checked until there are limits — add an insert range or previous lot to check from day 1.</span></div>
         <div class="row" style="margin-top:14px"><button class="btn sec sm" data-sw="insert">${I('file', 'sm')}Add the insert range too</button></div>`;
     } else {
@@ -237,6 +238,8 @@ export function render(main, params, ctx) {
       $$('[data-preset]', main).forEach(b => b.onclick = () => { const p = D.LEVEL_PRESETS.find(x => x.id === b.dataset.preset); st.control.preset = p.id; st.control.levels = p.names.slice(); st.targets.rows = {}; draw(); });
       const bindI = (sel, k) => { const el = $(sel, main); if (el) el.oninput = el.onchange = () => { st.control[k] = el.value; $('#ptc', main).innerHTML = preview(); persist(); }; };
       bindI('#cProd', 'product'); bindI('#cLot', 'lotNo'); bindI('#cExp', 'expiry');
+      const ce = $('#cExp', main); if (ce) ce.addEventListener('change', () => { if (!D.lotExpiredOn(st.control.expiry, localDate())) st.control.expiredReason = ''; draw(); const n = $('#cExp', main); if (n) n.focus(); });
+      $$('[data-expr]', main).forEach(b => b.onclick = () => { st.control.expiredReason = st.control.expiredReason === b.dataset.expr ? '' : b.dataset.expr; draw(); });
       $$('[data-lvn]', main).forEach(i => i.oninput = () => { st.control.levels[+i.dataset.lvn] = i.value; persist(); });
     }
     if (s === 3) {
@@ -278,6 +281,8 @@ export function render(main, params, ctx) {
     if (s === 2 && !st.control.reuseLotId) {
       if (!st.control.lotNo.trim()) { focusBad('#cLot'); return 'Enter the lot number (printed on the bottle).'; }
       if (!st.control.expiry) { focusBad('#cExp'); return 'Enter the expiry date.'; }
+      // an expired control lot is refused unless the reason is given (FIX_BATCH #11)
+      if (D.lotExpiredOn(st.control.expiry, localDate()) && !st.control.expiredReason) { focusBad('#cExp'); return 'This control lot has already expired. Check the expiry date, or pick why you set it up anyway.'; }
       if (st.control.levels.filter(x => x.trim()).length < 1) return 'Name at least one level.';
     }
     if (s === 3 && st.targets.src === 'insert') {
@@ -311,7 +316,7 @@ export function render(main, params, ctx) {
       }
       let lot;
       if (st.control.reuseLotId) { const l0 = R.lot(st.control.reuseLotId); lot = Object.assign({}, l0, { testIds: [...new Set((l0.testIds || []).concat(tests.map(t => t.id)))] }); await R.saveLot(lot, true); }
-      else lot = await R.saveLot({ id: uid(), machineId: machine.id, brand: st.control.brand === 'Other' ? '' : st.control.brand, product: st.control.product.trim(), lotNo: st.control.lotNo.trim(), expiry: st.control.expiry, levels: levels().map(n => ({ id: uid(), name: n })), testIds: tests.map(t => t.id), status: 'active', openedAt: localDate() }, true);
+      else lot = await R.saveLot({ id: uid(), machineId: machine.id, brand: st.control.brand === 'Other' ? '' : st.control.brand, product: st.control.product.trim(), lotNo: st.control.lotNo.trim(), expiry: st.control.expiry, levels: levels().map(n => ({ id: uid(), name: n })), testIds: tests.map(t => t.id), status: 'active', openedAt: localDate(), expiredOverride: D.lotExpiredOn(st.control.expiry, localDate()) ? { reason: st.control.expiredReason } : undefined }, true);
       let withTargets = 0;
       if (st.targets.src === 'insert') {
         for (const [ti, t] of tests.entries()) {

@@ -423,6 +423,12 @@ export class FirestoreStore {
     await this.fs.deleteDoc(this._sub('members', uid));
     delete this.c.members[uid];
   }
+  /** Hand the lab to another admin (the owner only; the rules check that the new owner is an admin of this lab). */
+  async transferOwnership(toUid) {
+    this._needOnline();
+    await this.fs.updateDoc(this._lab(), { ownerUid: toUid });
+    this.c.labRaw = Object.assign({}, this.c.labRaw, { ownerUid: toUid });
+  }
   /** My own name and initials on my membership (shown in the staff list and used when I sign a month). */
   async updateMyProfile(p) {
     const patch = {}; if (p.name != null) patch.name = String(p.name).slice(0, 80); if (p.initials != null) patch.initials = String(p.initials).slice(0, 4);
@@ -470,16 +476,15 @@ export class FirestoreStore {
     if (this._created) await this._created;   // a lab created a moment ago must exist on the server before we read from it
     const fs = this.fs, onProgress = opts.onProgress || (() => {});
     const ops = [];   // [stageFn]
+    const late = [];  // reviews go in their own last batch: a refused review can never take results down with it (RW-1)
     let skipped = 0;
     if (opts.useLab && data.lab) ops.push(b => { const lab = Object.assign({}, this.c.lab || {}, labOnly(data.lab), { id: this.labId }); this.c.labRaw = Object.assign({}, this.c.labRaw, enc(lab)); this.c.lab = labOnly(this.c.labRaw); const p = enc(lab); delete p.id; b.set(this._lab(), p, { merge: true }); });
     if (data.meta && opts.useMeta) ops.push(b => { const m = { flags: Object.assign({}, data.meta.flags || {}, this.c.meta.flags || {}), wizardDraft: this.c.meta.wizardDraft || null }; this.c.meta = m; b.set(this._sub('meta', 'main'), enc(m)); });
     for (const col of COLLECTIONS) for (const d of (Array.isArray(data[col]) ? data[col] : [])) {
       if (!d || !d.id) continue;
       if (this.c.cols[col].has(d.id)) { skipped++; continue; }
-      // a review signed elsewhere (this computer, a backup) is kept, marked as imported: it was not signed in this account
-      const rec = col === 'reviews' ? Object.assign({}, d, { imported: true }) : d;
-      if (col === 'reviews') delete rec.signedServerAt;
-      ops.push(b => this._stage(b, col, rec));
+      if (col === 'reviews') { late.push(b => this._stage(b, col, importedReview(d))); continue; }
+      ops.push(b => this._stage(b, col, d));
     }
     const have = new Set(this._allChecks().map(c => c.id));
     for (const c of (data.checks || [])) { if (!c || !c.id) continue; if (have.has(c.id)) { skipped++; continue; } ops.push(b => this._stage(b, 'checks', c)); }
@@ -490,11 +495,15 @@ export class FirestoreStore {
       if (auditIds.has(e.id)) { skipped++; continue; }
       ops.push(b => { this.c.audit.push(clone(e)); b.set(this._sub('auditLog', e.id), this._auditDoc(e)); });
     }
+    ops.push(...late);
     let written = 0;
     onProgress(0, ops.length);
-    for (let i = 0; i < ops.length; i += BATCH) {
+    const parts = [];
+    const main = ops.length - late.length;
+    for (let i = 0; i < main; i += BATCH) parts.push(ops.slice(i, Math.min(main, i + BATCH)));
+    for (let i = main; i < ops.length; i += BATCH) parts.push(ops.slice(i, i + BATCH));
+    for (const part of parts) {
       const b = fs.writeBatch(this.db);
-      const part = ops.slice(i, i + BATCH);
       for (const f of part) f(b);
       this.pending++; this._emitSync();
       try { await b.commit(); } finally { this.pending = Math.max(0, this.pending - 1); this._emitSync(); }
@@ -517,6 +526,13 @@ export class FirestoreStore {
     const fs = this.fs, p = onProgress || (() => {});
     const getS = this.fs.getDocsFromServer || this.fs.getDocs;
     if (this._created) await this._created;
+    if (this.labId) {
+      // other staff are never deleted with the lab: they are removed (or the lab handed over) first (FIX_BATCH #8).
+      // Checked before anything changes, so a refused deletion leaves the lab working.
+      let others = [];
+      try { others = (await getS(this._col('members'))).docs.filter(d => d.id !== this.uid); } catch (e) { if (e && e.code !== 'permission-denied') throw e; }
+      if (others.length) { const e = new Error('Other people still use this lab. Hand it over to another admin or remove them first.'); e.code = 'others'; throw e; }
+    }
     this.close();
     if (this.labId) {
       const lab = await (fs.getDocFromServer || fs.getDoc)(this._lab());
@@ -528,8 +544,6 @@ export class FirestoreStore {
           const s = await getS(this._col(c));
           for (const d of s.docs) { refs.push(d.ref); if (c === 'joinCodes' && !d.data().revoked) refs.push(fs.doc(this.db, 'joinCodes', d.id)); }
         }
-        const others = (await getS(this._col('members'))).docs.filter(d => d.id !== this.uid).map(d => d.ref);
-        refs.push(...others);
         let done = 0; p(0, refs.length + 2);
         for (let i = 0; i < refs.length; i += BATCH) {
           const b = fs.writeBatch(this.db);
@@ -547,6 +561,22 @@ export class FirestoreStore {
   }
   /** LocalStore compatibility: the cloud lab is never wiped by the generic "delete all data" path. */
   async wipe() { throw new Error('Use “Delete account and lab data” in Settings → Account'); }
+}
+
+/**
+ * A review brought in from a backup or from this computer: kept, but shown as imported – it was not signed in this
+ * account, so the signer's login, the server time and the earlier sign-off periods of the old lab are not carried over
+ * as if they were (FIX_BATCH #1; the rules allow imported reviews only without a signer uid).
+ */
+export function importedReview(d) {
+  const r = clone(d);
+  r.imported = true;
+  delete r.signedServerAt;
+  r.signedByUid = '';
+  if (r.signedBy && typeof r.signedBy === 'object') r.signedBy = Object.assign({}, r.signedBy, { uid: '' });
+  if (r.lastUnlock && typeof r.lastUnlock === 'object') r.lastUnlock = Object.assign({}, r.lastUnlock, { uid: '' });
+  r.importedFrom = r.importedFrom || 'backup';
+  return r;
 }
 
 /** The lab settings the app works with (no owner, plan or deletion fields). */

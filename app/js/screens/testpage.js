@@ -2,7 +2,7 @@
    Edit targets (reason required, history kept), Lock in own targets, New control lot assistant (free on every plan). */
 import { R } from '../repo.js';
 import * as D from '../domain.js';
-import { esc, fmtDate, fmtDateShort, fmtNum, parseNum, parseDate, localDate, plural, uid } from '../util.js';
+import { esc, fmtDate, fmtDateShort, fmtNum, parseNum, parseDate, localDate, plural, uid, dayOf } from '../util.js';
 import { I, chip, ring, openModal, askReason, toast, whyLink, emptyState, learnChip } from '../ui.js';
 import { chartCard, mountCards, srcText, eventsList } from './charts.js';
 import { openEditCheck } from './entry.js';
@@ -54,7 +54,7 @@ export function render(main, params, ctx) {
         ${li.state === 'temporary' ? `<div style="margin-top:12px"><div class="help">Own targets: ${Math.min(li.n, li.need)} of ${li.need} accepted runs</div><div class="pbar" style="background:var(--teal-t)"><i style="width:${Math.min(100, li.n / li.need * 100)}%;background:var(--teal)"></i></div></div>` : ''}` : '<p class="help">No control lot yet.</p>'}
       </div>
       <div class="card rcard"><h3>${I('sliders', 'sm')}Rules & schedule</h3><p>${esc(D.rulesetFor(test, nLv) === 'three' ? '3-level rules' : D.rulesetFor(test, nLv) === 'custom' ? 'Custom rules' : '2-level rules')}: ${esc(D.rulesFor(test, nLv).map(D.ruleLabel).join(', '))}</p><p style="margin-top:4px">${esc(D.scheduleText(test, R.lab))}</p><a class="linkbtn" href="#/settings/tests?test=${esc(test.id)}" style="margin-top:6px">Change ${I('arrow-r', 'sm')}</a></div>
-      ${hist.length ? `<div class="card rcard"><h3>${I('history', 'sm')}Target history</h3><ul class="ckl">${hist.slice(0, 8).map(t => { const l = R.lot(t.lotId); const i = l ? l.levels.findIndex(x => x.id === t.levelId) : -1; return `<li style="align-items:flex-start;min-height:0;padding:5px 0;font-size:13px"><span>${esc(fmtDateShort((t.createdAt || '').slice(0, 10), fmt))} · lot ${esc(l ? l.lotNo : '')} · L${i + 1}: <b>${fmtNum(t.mean, t.mean)} ± ${fmtNum(t.sd, t.mean)}</b> <span class="muted">(${esc(srcText(t))}${t.reason ? ' – ' + esc(t.reason) : ''})</span></span></li>`; }).join('')}</ul></div>` : ''}
+      ${hist.length ? `<div class="card rcard"><h3>${I('history', 'sm')}Target history</h3><ul class="ckl">${hist.slice(0, 8).map(t => { const l = R.lot(t.lotId); const i = l ? l.levels.findIndex(x => x.id === t.levelId) : -1; return `<li style="align-items:flex-start;min-height:0;padding:5px 0;font-size:13px"><span>${esc(fmtDateShort(dayOf(t.createdAt), fmt))} · lot ${esc(l ? l.lotNo : '')} · L${i + 1}: <b>${fmtNum(t.mean, t.mean)} ± ${fmtNum(t.sd, t.mean)}</b> <span class="muted">(${esc(srcText(t))}${t.reason ? ' – ' + esc(t.reason) : ''})</span></span></li>`; }).join('')}</ul></div>` : ''}
       ${prevLots.length ? `<div class="card rcard"><h3>${I('vial', 'sm')}Earlier lots</h3><ul class="ckl">${prevLots.map(l => `<li style="min-height:32px;font-size:13.5px">Lot ${esc(l.lotNo || '–')}${l.expiry ? ' · exp ' + esc(fmtDate(l.expiry, fmt)) : ''}</li>`).join('')}</ul></div>` : ''}
     </aside></div></div>`;
   if (R.canManage()) {
@@ -74,7 +74,7 @@ function historyRow(c, test, lot, ev, fmt) {
   const st = c.deleted ? '<span class="chip neutral">Deleted</span>' : (() => { const fix = R.fixForStop(c.id); return b.status === 'stop' && fix && fix.status === 'resolved' ? chip('res', 'Resolved') : chip(b.status === 'learning' ? 'learning' : b.status); })();
   const dup = !c.deleted && D.duplicateInfo(R.db, c).exact ? ' <span class="duptag">possible duplicate</span>' : '';
   const rechk = !c.deleted && c.verdictAtSave && c.verdictAtSave !== b.status && b.status !== 'empty' ? ` <span class="histtag" title="The verdict changed after a back-dated entry or an edit">re-checked: was ${esc(c.verdictAtSave)}</span>` : '';
-  return `<tr class="${c.deleted ? 'del' : ''}"><td class="keep nowrap">${esc(fmtDate(c.runDate, fmt))} <span class="small">${esc(c.runTime || '–')}${c.shift ? ' · ' + esc(c.shift) : ''}<span class="ph"> · ${esc(c.operator || '–')}</span></span>${c.runDate !== (c.enteredAt || '').slice(0, 10) && !c.migrated ? '<br><span class="small">typed ' + esc(fmtDateShort((c.enteredAt || '').slice(0, 10), fmt)) + '</span>' : ''}</td>
+  return `<tr class="${c.deleted ? 'del' : ''}"><td class="keep nowrap">${esc(fmtDate(c.runDate, fmt))} <span class="small">${esc(c.runTime || '–')}${c.shift ? ' · ' + esc(c.shift) : ''}<span class="ph"> · ${esc(c.operator || '–')}</span></span>${c.runDate !== dayOf(c.enteredAt) && !c.migrated ? '<br><span class="small">typed ' + esc(fmtDateShort(dayOf(c.enteredAt), fmt)) + '</span>' : ''}</td>
     ${clot ? (lot || clot).levels.map((lv, i) => { const l2 = clot.levels[i]; const v = l2 ? c.values[l2.id] : undefined; const z = l2 ? b.z && b.z[l2.id] : undefined; return `<td class="n">${v != null ? esc(String(v)) : '–'}${isFinite(z) ? `<br><span class="small">${(z >= 0 ? '+' : '−') + Math.abs(z).toFixed(1)} SD</span>` : ''}</td>`; }).join('') : ''}
     <td class="keep">${st}${b.rules && b.rules.length && !c.deleted ? ' <span class="small">' + esc(b.rules.map(D.ruleLabel).join(', ')) + '</span>' : ''}${dup}${rechk}${c.expiredReason ? ' <span class="flagtag">expired lot</span>' : ''}${(c.history || []).length ? ` <span class="histtag">${I('history', 'xs')}edited</span>` : ''}${c.deleted ? '<br><span class="small">' + esc(c.deleted.reason) + '</span>' : ''}${c.tags && c.tags.length ? '<br><span class="small">' + esc(c.tags.join(', ')) + '</span>' : ''}</td>
     <td class="by">${esc(c.operator || '–')}</td><td>${c.deleted ? '' : `<button class="btn ghost xs" data-editc="${esc(c.id)}" aria-label="Correct this result">${I('pen', 'sm')}</button>`}</td></tr>`;
@@ -217,7 +217,7 @@ export async function openNewLot(testId, ctx) {
       if (val !== 'ok') return true;
       const err = el.querySelector('#nlErr');
       const no = el.querySelector('#nlNo').value.trim(), ex = el.querySelector('#nlExp').value;
-      let msg = !no ? 'Enter the new lot number.' : !ex ? 'Enter the expiry date.' : !sel.size ? 'Choose at least one test.' : '';
+      let msg = !no ? 'Enter the new lot number.' : !ex ? 'Enter the expiry date.' : D.lotExpiredOn(ex, localDate()) ? 'This lot expired on ' + fmtDate(ex, R.fmt()) + '. Check the date on the bottle and use a lot that is in date.' : !sel.size ? 'Choose at least one test.' : '';
       if (!msg && src === 'insert') el.querySelectorAll('#nlT tr[data-t]').forEach(r => { const g = f => r.querySelector(`[data-f="${f}"]`).value; if ((g('lo') || g('hi')) && !D.insertToTarget(g('m'), g('lo'), g('hi'), k).ok) msg = 'Check the insert values for ' + r.querySelector('td').textContent + '.'; });
       err.hidden = !msg; err.textContent = msg; return !msg;
     },

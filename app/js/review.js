@@ -7,7 +7,7 @@
    while the month was signed) are found from the record times and shown as "changed after sign-off, no reason". */
 import { QC } from './engine.js';
 import * as D from './domain.js';
-import { monthOf, monthDates, prevMonth, daysInMonth, addDays, fmtNum, fmtDate } from './util.js';
+import { monthOf, monthDates, prevMonth, daysInMonth, addDays, fmtNum, fmtDate, dayOf } from './util.js';
 
 export const REVIEW_FLAG_DEFAULTS = { cvUpPct: 30, meanShiftSd: 1 };
 export const MIN_N_CV = 5;      // both months need this many accepted values before CVs are compared
@@ -254,7 +254,8 @@ export function targetEvidence(t, db) {
     default: return `Entered by hand${t.reason ? ' (' + t.reason + ')' : ''} → target ${m}, SD ${s}${temp}`;
   }
 }
-const inMonth = (stamp, month) => !!stamp && String(stamp).slice(0, 7) === month;
+// stamps (UTC) are turned into the lab's local day first (FIX_BATCH #7)
+const inMonth = (stamp, month) => !!stamp && dayOf(stamp).slice(0, 7) === month;
 const lotName = l => [l.brand, l.product].filter(Boolean).join(' ') + (l.lotNo ? ' lot ' + l.lotNo : '');
 /**
  * Lot and target changes of the month: new lots, retired lots, and target records added (with their evidence).
@@ -266,23 +267,23 @@ export function lotTargetChanges(db, month) {
     const tests = (l.testIds || []).map(id => D.byId(db.tests, id)).filter(Boolean);
     if (inMonth(l.openedAt, month)) {
       const prev = tests[0] ? D.previousLot(db, tests[0].id, l.id) : null;
-      out.push({ kind: 'lot-new', date: l.openedAt.slice(0, 10), lot: l, prevLot: prev, tests: tests.map(t => t.name),
-        text: (prev ? lotName(prev) + ' → ' : 'New control lot ') + lotName(l) + (l.expiry ? ' (expires ' + l.expiry + ')' : '') });
+      out.push({ kind: 'lot-new', date: dayOf(l.openedAt), lot: l, prevLot: prev, tests: tests.map(t => t.name),
+        text: (prev ? lotName(prev) + ' → ' : 'New control lot ') + lotName(l) + (l.expiry ? ' (expires ' + fmtDate(l.expiry, (db.lab && db.lab.dateFormat) || 'DMY') + ')' : '') });
     }
-    if (inMonth(l.retiredAt, month)) out.push({ kind: 'lot-retired', date: String(l.retiredAt).slice(0, 10), lot: l, tests: tests.map(t => t.name), text: lotName(l) + ' retired' });
+    if (inMonth(l.retiredAt, month)) out.push({ kind: 'lot-retired', date: dayOf(l.retiredAt), lot: l, tests: tests.map(t => t.name), text: lotName(l) + ' retired' });
   }
   const groups = {};
   for (const tg of db.targets) {
     const at = tg.createdAt || '';
     if (!inMonth(at, month) || tg.removed) continue;
-    const k = tg.testId + '|' + tg.lotId + '|' + at.slice(0, 10) + '|' + tg.source + '|' + (tg.reason || '');
+    const k = tg.testId + '|' + tg.lotId + '|' + dayOf(at) + '|' + tg.source + '|' + (tg.reason || '');
     (groups[k] = groups[k] || []).push(tg);
   }
   for (const list of Object.values(groups)) {
     const t0 = list[0], test = D.byId(db.tests, t0.testId), lot = D.byId(db.lots, t0.lotId);
     if (!test || !lot) continue;
     const levels = list.map(tg => { const i = lot.levels.findIndex(l => l.id === tg.levelId); return { name: D.levelLabel(lot.levels[i], i), evidence: targetEvidence(tg, db), target: tg }; }).sort((a, b) => (a.name < b.name ? -1 : 1));
-    out.push({ kind: 'targets', date: t0.createdAt.slice(0, 10), test: test.name, testId: test.id, lot, by: t0.by || '', reason: t0.reason || '', source: t0.source, provisional: !!t0.provisional, levels,
+    out.push({ kind: 'targets', date: dayOf(t0.createdAt), test: test.name, testId: test.id, lot, by: t0.by || '', reason: t0.reason || '', source: t0.source, provisional: !!t0.provisional, levels,
       text: `${test.name}: targets ${t0.source === 'manual' ? 'changed' : 'set'} for ${lotName(lot) || 'the lot'} (${sourceWord(t0)})` });
   }
   const KO = { 'lot-new': 0, 'lot-retired': 1, targets: 2 };
@@ -302,7 +303,7 @@ export function targetEvidenceForTest(db, testId, month) {
       if (!snap || !snap.targetId || seen.has(snap.targetId)) return;
       seen.add(snap.targetId);
       const tg = D.byId(db.targets, snap.targetId) || Object.assign({ id: snap.targetId }, snap);
-      out.push({ lot, level: D.levelLabel(lv, i), idx: i, target: tg, evidence: targetEvidence(tg, db), from: tg.createdAt ? tg.createdAt.slice(0, 10) : '', by: tg.by || '' });
+      out.push({ lot, level: D.levelLabel(lv, i), idx: i, target: tg, evidence: targetEvidence(tg, db), from: tg.createdAt ? dayOf(tg.createdAt) : '', by: tg.by || '' });
     });
   }
   return out.sort((a, b) => (a.lot.openedAt || '') < (b.lot.openedAt || '') ? -1 : (a.lot.openedAt || '') > (b.lot.openedAt || '') ? 1 : a.idx - b.idx);
