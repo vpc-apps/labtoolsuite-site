@@ -739,3 +739,17 @@ ul.plain{list-style:none}
 .shot.real{margin:0}
 .shot.real img,.ha-win img{display:block;width:100%;height:auto;background:#F8FAFC}
 .ha-win img{border-top:1px solid var(--line2)}
+
+/* ---------- Stage A #20: home hero = Lab QC with a real-size crop of the Today table; no floating cards on phones ---------- */
+.hero-crop{margin:0}
+.hero-crop img{display:block;width:100%;height:auto}
+.hero-crop figcaption{font-size:13px;color:var(--mut);padding:10px 14px;border-top:1px solid var(--line2);background:#FBFCFE}
+.home-hero h1{font-size:52px}
+@media (max-width:960px){.home-hero h1{font-size:40px}}
+@media (max-width:720px){.ha-float{display:none}.ha{height:auto}.ha-win{position:relative;left:0;top:0}.home-hero h1{font-size:34px}.hl{white-space:normal}}
+/* ---------- Stage A #21: one beta message above the plans; seller block ---------- */
+.betamsg{margin:0 0 28px}
+.note-box.seller{margin-top:24px}
+.home-hero .hl{white-space:normal}
+.home-hero .hero-in{grid-template-columns:1fr 1.05fr}
+@media (max-width:960px){.home-hero .hero-in{grid-template-columns:minmax(0,1fr)}}

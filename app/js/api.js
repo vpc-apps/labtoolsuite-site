@@ -4,8 +4,9 @@
 import { R } from './repo.js';
 import { CONFIG } from './config.js';
 
-export async function apiCall(path, body) {
-  if (!CONFIG.PAYMENTS_LIVE && !CONFIG.TRIAL_LIVE) throw new Error('Payments open soon.');
+export async function apiCall(path, body, opts = {}) {
+  // `always`: calls that must work even before payments open (cancelling an existing subscription before a lab is deleted)
+  if (!opts.always && !CONFIG.PAYMENTS_LIVE && !CONFIG.TRIAL_LIVE) throw new Error('Payments open soon.');
   const user = R.fb && R.fb.auth && R.fb.auth.currentUser;
   if (!user) throw new Error('Please log in again.');
   if (!navigator.onLine) throw new Error('This needs an internet connection.');

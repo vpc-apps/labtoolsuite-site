@@ -54,7 +54,7 @@ export function render(main, params, ctx) {
       : emptyState('flask', 'Set up your first test', 'Add a machine, the tests you run QC for, your control lot and where the target values come from. It takes a few minutes.', `<a class="btn pri lg" href="#/wizard" data-tour="due">${I('plus')}Set up your first test</a>`);
   } else left = table(m, today, fmt);
   // ONE "Needs attention" list: a side panel on desktop, one collapsible row above the table on a phone (Stage 2 #5/#13)
-  const wide = !window.matchMedia || !window.matchMedia('(max-width:760px)').matches;
+  const wide = !window.matchMedia || !window.matchMedia('(max-width:1180px)').matches;   // phone + tablet: "Needs attention" starts folded above the table (#19)
   const attnHtml = items.length ? `<details class="card attn" ${wide ? 'open' : ''}><summary class="card-h"><h2>${I('info', 'sm')}Needs attention</h2><span class="r cnt">${items.length}</span>${I('chev-d', 'sm')}</summary><div class="attn-b">${items.join('')}</div></details>` : '';
   html += `<div class="today-grid ${items.length ? 'has-attn' : ''} ${setup ? 'has-setup' : ''}"><div class="tmain">${left}</div>${attnHtml}${setup ? `<div class="setupbox">${setup}</div>` : ''}</div></div>`;
   main.innerHTML = html;

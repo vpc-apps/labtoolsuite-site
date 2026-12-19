@@ -2,7 +2,7 @@
 import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { esc, $, $$, fmtDate, localDate } from '../util.js';
-import { I, logo, toast, whyLink } from '../ui.js';
+import { I, logo, toast, whyLink, fieldError } from '../ui.js';
 import { readV1 } from '../store.js';
 import { offerCard, bringInFlow, progressBox, signOutFlow } from './cloud.js';
 import { v1ToV2 } from '../repo.js';
@@ -19,7 +19,7 @@ export function render(main, params, ctx) {
     const c = D.COUNTRIES.find(x => x.id === st.country);
     const df = st.dateFormat || c.dateFormat, un = st.units || c.units;
     main.innerHTML = `<div class="wel"><div class="wel-top">${logo('Lab QC')}${cloud ? `<span class="help wel-acct">${I('user', 'xs')}<span class="wel-email">${esc(R.user ? R.user.email : '')}</span><span class="wel-dot">·</span><button class="linkbtn" id="welOut" style="min-height:24px">Sign out</button></span>` : '<span class="help">On this computer · no account needed yet</span>'}</div>
-      <div class="wel-in ${st.join ? 'joining' : ''}"><div class="wel-h"><div class="wel-badge">${I(st.join ? 'users' : 'flask', 'xl')}</div><div>${st.join ? `<h1>Welcome! Join your lab.</h1><p>Your lab admin gives you a join code.</p>` : `<h1>Welcome! Let's set up your lab.</h1><p>Three quick questions, then your first test.</p>`}</div></div>
+      <div class="wel-in ${st.join ? 'joining' : ''}"><div class="wel-h"><div class="wel-badge">${I(st.join ? 'users' : 'flask', 'xl')}</div><div>${st.join ? `<h1>Welcome! Join your lab.</h1><p>Your lab admin gives you a join code.</p>` : `<h1>Welcome! Let's set up your lab.</h1><p>A few quick questions, then your first test.</p>`}</div></div>
       ${cloud ? joinCard() : ''}
       ${offers.length ? offerCard(offers[0], 'welcome') : ''}
       ${v1 ? `<div class="card migrate" role="region" aria-label="Beta data found"><div class="ic">${I('database', 'lg')}</div><div><b style="font-size:16px">We found your Lab QC beta data</b><p class="muted" style="font-size:14px">${v1.tests.length} tests and ${(v1.results || []).length} results in this browser. Bring them in – nothing is lost; missing time, shift and operator show as “–”.</p></div><button class="btn pri" id="bringIn">${I('download', 'sm')}Bring my beta data in</button></div>` : ''}
@@ -115,7 +115,7 @@ export function render(main, params, ctx) {
     $('#welGo', main).onclick = async () => {
       keep();
       if (st.start === 'sample') { await ctx.enterSandbox(); return; }
-      if (!st.name.trim()) { const n = $('#labName', main); n.classList.add('bad'); n.focus(); toast('Please enter your lab name', 'err'); return; }
+      if (!st.name.trim()) { fieldError($('#labName', main), 'Please enter your lab name – it is shown on your reports.'); return; }
       await R.saveLab(D.makeLab(labInfo()));
       ctx.go(st.start === 'import' ? 'wizard?then=import' : 'wizard');
     };

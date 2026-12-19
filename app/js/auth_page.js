@@ -16,6 +16,12 @@ const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 // links between the pages keep ?next=
 document.querySelectorAll('[data-keep-next]').forEach(a => { if (params.get('next')) a.href = a.getAttribute('href') + '?next=' + encodeURIComponent(next).replace(/%2F/g, '/'); });
 if (params.get('email') && $('#email')) $('#email').value = params.get('email');
+// /pricing/ "Start free – reserve founding price" → /signup/?plan=lab|labplus: remember the choice in this browser; the app
+// offers to reserve it in Settings → Plan & billing once the lab exists (Stage A #21, owner decision D1). Nothing is charged.
+if (['lab', 'labplus'].includes(params.get('plan'))) {
+  try { localStorage.setItem('labqc_plan_interest', JSON.stringify({ tier: params.get('plan'), at: new Date().toISOString() })); } catch (e) { /* private mode */ }
+  if (page === 'signup') showInfo('Everything is free until 30 June 2027. After you set up your lab, reserve the ' + (params.get('plan') === 'lab' ? 'Lab' : 'Lab Plus') + ' founding price in Settings → Plan & billing – nothing is charged.');
+}
 if (useEmulators()) document.body.insertAdjacentHTML('beforeend', '<span class="emu-tag">Local test (emulators)</span>');
 
 // password show / hide
@@ -80,7 +86,7 @@ $('#form').addEventListener('submit', async e => {
   showErr(''); showInfo('');
   const btn = $('#submit');
   const email = $('#email').value.trim();
-  if (!emailOk(email)) { showErr(email ? 'This email address does not look right.' : 'Please enter your email address.'); $('#email').classList.add('bad'); $('#email').focus(); return; }
+  if (!emailOk(email)) { showErr(email ? 'This email address does not look right.' : 'Please enter your email address.'); $('#email').classList.add('bad'); $('#email').setAttribute('aria-invalid', 'true'); $('#email').setAttribute('aria-describedby', 'err'); $('#email').focus(); return; }
   $('#email').classList.remove('bad');
   if (page === 'reset') {
     setBusy(btn, true);

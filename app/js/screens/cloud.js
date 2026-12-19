@@ -105,7 +105,7 @@ export async function deleteAccountFlow(downloadBackup) {
       st.text((owner ? 'Deleting… ' : 'Leaving the lab… ') + 'this can take up to a minute. Please keep this page open.');
       try {
         R.signingOut = true;
-        if (owner) await R.home.deleteLab((d, t) => st.set(d, t));
+        if (owner) { if (R.planNeedsCancel()) { st.text('Cancelling your paid plan first…'); await R.cancelPlanForDeletion(); } await R.home.deleteLab((d, t) => st.set(d, t)); }
         else {
           try { await R._audit('leave', 'member', R.home.uid, null, null, 'Left the lab and deleted their account: ' + (R.memberName() || R.user.email || '')); } catch (e) { /* the leave itself matters more */ }
           await R.home.leaveLab();
@@ -116,7 +116,7 @@ export async function deleteAccountFlow(downloadBackup) {
         device.set('importDismissed', []);
       } catch (e) {
         R.signingOut = false;
-        throw plainErr(e.code === 'others' ? e.message : 'Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.');
+        throw plainErr(e.code === 'others' || e.code === 'plan-cancel' ? e.message : 'Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.');
       }
       st.text('Done. Opening the log-in page…');
       return 'ok';

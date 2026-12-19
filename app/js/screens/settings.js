@@ -4,7 +4,7 @@ import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { QC } from '../engine.js';
 import { esc, $, $$, fmtDate, localDate, monthShort, plural, uid, WEEKDAYS, initialsOf, browserTimeZone, dayOf } from '../util.js';
-import { I, chip, toast, confirmBox, askReason, openModal, whyLink, friendlyError } from '../ui.js';
+import { I, chip, toast, confirmBox, askReason, openModal, whyLink, friendlyError, fieldError } from '../ui.js';
 import { ensureOperator } from './operator.js';
 import { readV1 } from '../store.js';
 import { monthsWithData, reportHtml, printReport } from '../report.js';
@@ -107,6 +107,7 @@ async function deleteLabFlow() {
     title: 'Delete ' + name + '?', wide: true, alert: true,
     body: `<p style="margin-bottom:10px">This permanently deletes the lab <b>${esc(name)}</b>: ${plural(R.db.tests.length, 'test')}, ${plural(n, 'QC check')}, fixes, targets, reviews and the audit log. Your account is kept.</p>
       <div class="note warn" style="margin:12px 0">${I('triangle')}<span>This cannot be undone. Download a backup first if you may need these records (for example for an assessment).</span></div>
+      ${R.planNeedsCancel() ? `<div class="note info" style="margin:12px 0" id="dlPlan">${I('lock')}<span>Your paid plan is cancelled first, so you are not charged again. If that cannot be done, nothing is deleted.</span></div>` : ''}
       <button type="button" class="btn sec sm" id="dlBackup">${I('download', 'sm')}Download a backup first</button>
       <div class="field" style="margin-top:16px"><label for="dlType">Type the lab name <b>${esc(name)}</b> to confirm</label><input class="inp" id="dlType" autocomplete="off" spellcheck="false"></div>
       <p class="help" id="dlErr" style="color:var(--stop);margin-top:8px" hidden>Type the lab name exactly as shown.</p>`,
@@ -186,10 +187,10 @@ function tests(body, ctx, params) {
     const t = Object.assign({}, R.test(b.dataset.tsave)), box = b.closest('[data-tbox]');
     const rs = box.querySelector('[data-rs].on').dataset.rs;
     const rules = $$('[data-rl].on', box).map(x => x.dataset.rl);
-    if (rs === 'custom' && !rules.length) { toast('Choose at least one rule', 'err'); return; }
+    if (rs === 'custom' && !rules.length) { const f = box.querySelector('[data-rl]'); if (f) fieldError(f, 'Choose at least one rule', { after: f.parentElement }); else toast('Choose at least one rule', 'err'); return; }
     const sct = box.querySelector('[data-sct].on').dataset.sct;
     const days = $$('[data-dy].on', box).map(x => +x.dataset.dy);
-    if (sct === 'custom' && !days.length) { toast('Pick at least one day', 'err'); return; }
+    if (sct === 'custom' && !days.length) { const f = box.querySelector('[data-dy]'); if (f) fieldError(f, 'Pick at least one day', { after: f.parentElement }); else toast('Pick at least one day', 'err'); return; }
     Object.assign(t, { allowNonPositive: !!box.querySelector('[data-f="np"]').checked, name: box.querySelector('[data-f="name"]').value.trim() || t.name, unit: box.querySelector('[data-f="unit"]').value.trim(), tea: box.querySelector('[data-f="tea"]').value.trim(), ruleset: R.can('perTestRules') ? rs : t.ruleset, rules: R.can('perTestRules') ? (rs === 'custom' ? rules : undefined) : t.rules, schedule: sct === 'custom' ? { type: 'custom', days } : { type: sct } });
     try { await R.saveTest(t); } catch (e) { toast(friendlyError(e), 'err', 7000); return; }
     toast(t.name + ' saved'); ctx.render();
@@ -248,13 +249,15 @@ function rules(body, ctx) {
   const fs = $('#fSave', body);
   if (fs) fs.onclick = async () => {
     const cv = Number($('#fCv', body).value), ms = Number($('#fMs', body).value), sh = Number($('#fSh', body).value), sl = Number($('#fSl', body).value);
-    if (!(cv >= 5 && cv <= 200) || !(ms >= 0.2 && ms <= 5) || !(sh > 1 && sh <= 5) || !(sl > 0 && sl < 1)) { toast('Use 5–200% for the CV, 0.2–5 SD for the mean, 1.1–5× and 0.1–0.9× for the SD', 'err'); return; }
+    const bad = [[!(cv >= 5 && cv <= 200), '#fCv', 'Use 5–200%'], [!(ms >= 0.2 && ms <= 5), '#fMs', 'Use 0.2–5 SD'], [!(sh > 1 && sh <= 5), '#fSh', 'Use 1.1–5×'], [!(sl > 0 && sl < 1), '#fSl', 'Use 0.1–0.9×']].filter(x => x[0]);
+    if (bad.length) { bad.slice().reverse().forEach(([, sel, msg], i) => fieldError($(sel, body), msg, { focus: i === bad.length - 1 })); return; }
     await R.saveLab(Object.assign({}, L, { reviewFlags: { cvUpPct: cv, meanShiftSd: ms, sdHigh: sh, sdLow: sl } })); toast('Review flags saved'); ctx.render();
   };
   const os = $('#oSave', body);
   if (os) os.onclick = async () => {
     const r = Math.round(Number($('#oRuns', body).value)), d = Math.round(Number($('#oDays', body).value));
-    if (!(r >= 10 && r <= 100) || !(d >= 1 && d <= 100) || d > r) { toast('Use 10–100 runs and 1–100 days (not more days than runs)', 'err'); return; }
+    if (!(r >= 10 && r <= 100)) { fieldError($('#oRuns', body), 'Use 10–100 runs'); return; }
+    if (!(d >= 1 && d <= 100) || d > r) { fieldError($('#oDays', body), d > r ? 'Not more days than runs' : 'Use 1–100 days'); return; }
     await R.saveLab(Object.assign({}, L, { ownTargets: { runs: r, days: d } })); toast('Own-target minimum saved'); ctx.render();
   };
   const orr = $('#oReset', body);

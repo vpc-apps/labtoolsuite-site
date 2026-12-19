@@ -12,17 +12,37 @@ import { apiCall } from '../api.js';
 const d = iso => (iso ? fmtDate(iso.slice(0, 10), R.fmt()) : '–');
 const lim = n => (n === Infinity ? 'Unlimited' : String(n));
 const price = t => { const p = CONFIG.PRICES[t]; if (!p) return (R.lab && R.lab.country === 'IN') ? '₹0' : '$0'; return (R.lab && R.lab.country === 'IN') ? `₹${p.inr.toLocaleString('en-IN')}/yr + GST` : `$${p.usd}/yr`; };
-export function foundingMail(tier) {
-  const lab = R.lab ? R.lab.name : '';
-  return `mailto:${CONFIG.SUPPORT}?subject=${encodeURIComponent('Founding-lab list: ' + (tier ? P.TIERS[tier].label : 'Lab QC'))}&body=${encodeURIComponent('Please add our lab to the founding-lab list.\n\nLab: ' + lab + '\nPlan we are interested in: ' + (tier ? P.TIERS[tier].label : '') + '\n')}`;
+/* Stage A #21 / owner decision D1: paid plans are OPTIONAL founding-lab plans until the beta ends; the free promise stays.
+   No e-mail link: "Reserve founding price" records the wanted plan on the lab (lab.foundingInterest – an ordinary lab
+   setting, written by an admin or supervisor; the plan itself stays server-only). /pricing/ → /signup/?plan=… keeps the
+   choice in this browser (INTEREST_KEY) until the lab exists. */
+export const INTEREST_KEY = 'labqc_plan_interest';
+export function pendingInterest() {
+  try { const v = JSON.parse(localStorage.getItem(INTEREST_KEY) || 'null'); return v && P.TIERS[v.tier] && v.tier !== 'free' ? v : null; } catch (e) { return null; }
+}
+export function reservedText(fi) { return fi && P.TIERS[fi.tier] ? `Founding price reserved: ${P.TIERS[fi.tier].label} (${d(fi.at)})` : ''; }
+function reserveButton(tier) {
+  const fi = R.lab && R.lab.foundingInterest;
+  if (fi && P.TIERS[fi.tier]) return `<span class="chip tealc sm reserved">${I('lock', 'xs')}${esc(reservedText(fi))}</span>`;
+  return `<button type="button" class="btn ghost sm" data-reserve="${esc(tier || 'lab')}">${I('lock', 'sm')}Reserve founding price</button>`;
+}
+export async function reserveFounding(tier) {
+  if (!P.TIERS[tier] || tier === 'free') tier = 'lab';
+  if (!R.cloud || R.sandbox) { toast(R.sandbox || R.sampleOnly ? 'This is the sample lab – nothing is reserved. Sign up free to reserve the founding price for your lab.' : 'Reserving a price needs a lab in an account (sign up free).', '', 6000); return false; }
+  if (!R.canManage()) { toast('Only a lab admin or supervisor can reserve a plan. Ask your lab admin.', 'err', 6000); return false; }
+  const lab = Object.assign({}, R.lab, { foundingInterest: { tier, at: new Date().toISOString(), by: (R.user && R.user.email) || '' } });
+  await R.saveLab(lab);
+  try { localStorage.removeItem(INTEREST_KEY); } catch (e) { /* ignore */ }
+  toast(`Founding price reserved for ${P.TIERS[tier].label}. Nothing is charged; everything stays free until ${d(CONFIG.BETA_ENDS_AT + 'T23:59:59Z')}.`, '', 6000);
+  return true;
 }
 
 /** The buttons under every upgrade card: see plans · upgrade (or "Payments open soon") · founding-lab list. */
 function upgradeButtons(tier, here) {
   const pay = CONFIG.PAYMENTS_LIVE && R.isAdmin() && R.cloud && !R.sandbox
-    ? `<button class="btn pri sm" data-checkout="${esc(tier || 'lab')}">${I('arrow-up', 'sm')}Upgrade to ${esc(P.TIERS[tier || 'lab'].label)}</button>`
+    ? `<button class="btn pri sm" data-checkout="${esc(tier || 'lab')}">${I('arrow-up', 'sm')}${R.planInfo().isBeta ? `Choose ${esc(P.TIERS[tier || 'lab'].label)} now – optional, founding price` : `Upgrade to ${esc(P.TIERS[tier || 'lab'].label)}`}</button>`
     : `<button class="btn pri sm" disabled aria-describedby="payNote">${I('arrow-up', 'sm')}Upgrade</button><span class="help" id="payNote">Payments open soon</span>`;
-  return `<div class="row up-acts">${pay}${here ? '' : '<a class="btn sec sm" href="#/settings/plan">See plans</a>'}<a class="btn ghost sm" href="${foundingMail(tier)}">${I('mail', 'sm')}Join founding-lab list</a></div>`;
+  return `<div class="row up-acts">${pay}${here ? '' : '<a class="btn sec sm" href="#/settings/plan">See plans</a>'}${reserveButton(tier)}</div>`;
 }
 /** A friendly card instead of a blocked action (limits, paid features). Nothing already in the lab is ever locked. */
 export function upgradeCard(title, text, tier) {
@@ -41,7 +61,7 @@ export async function showLimit(check) {
 export function betaNote(cls = '') {
   const pl = R.planInfo();
   if (pl.demo || !(pl.isBeta || pl.isTrial)) return '';
-  return `<a class="betanote ${cls}" href="#/settings/plan">${I('spark', 'sm')}<span><b>${esc(P.planNote(pl, x => fmtDate(x, R.fmt())))}</b>${pl.isBeta ? '<span class="bn-sub"> · Founding-lab prices will apply after the beta</span>' : ''}</span>${I('chev-r', 'sm')}</a>`;
+  return `<a class="betanote ${cls}" href="#/settings/plan">${I('spark', 'sm')}<span><b>${esc(P.planNote(pl, x => fmtDate(x, R.fmt())))}</b>${pl.isBeta ? '<span class="bn-sub"> · Paid plans optional until then</span>' : ''}</span>${I('chev-r', 'sm')}</a>`;
 }
 /** App-wide banners: my login is read-only (seat beyond the plan), or the grace period is running. */
 export function seatBanner() {
@@ -62,7 +82,7 @@ export function planPage(body, ctx) {
   const statusChip = pl.isBeta ? chip('vioc', 'Beta', 'sm') : pl.isTrial ? chip('tealc', 'Trial', 'sm') : pl.status === 'past_due' ? chip('warn', 'Payment due', 'sm') : pl.status === 'cancelled' ? chip('neutral', 'Cancelled', 'sm') : chip('pass', 'Active', 'sm');
   let what = '';
   if (pl.demo) what = `<p class="help">${R.sampleOnly || R.sandbox ? 'The sample lab shows every feature.' : 'On this computer every feature is shown.'} Plans apply to labs in an account.</p>`;
-  else if (pl.isBeta) what = `<div class="note vio">${I('spark')}<span><b>Beta – all features free until ${esc(d(pl.betaEndsAt))}</b> (${pl.daysLeft} days left). Every lab gets Lab Plus during the beta. Founding-lab prices will apply after the beta – <a class="linkbtn" href="/pricing/" target="_blank" rel="noopener">see pricing</a>. Your data stays yours on every plan.</span></div>`;
+  else if (pl.isBeta) what = `<div class="note vio">${I('spark')}<span><b>Beta – all features free until ${esc(d(pl.betaEndsAt))}</b> (${pl.daysLeft} days left). Every lab gets Lab Plus during the beta, and that promise stays. Paid plans are optional until then: a lab that reserves or chooses one early keeps the founding-lab price – <a class="linkbtn" href="/pricing/" target="_blank" rel="noopener">see pricing</a>. Your data stays yours on every plan.</span></div>`;
   else if (pl.isTrial) what = `<div class="note info">${I('clock')}<span><b>Lab Plus trial: ${pl.daysLeft} ${pl.daysLeft === 1 ? 'day' : 'days'} left</b> (until ${esc(d(pl.trialEndsAt))}). Afterwards the lab goes back to ${esc(P.TIERS[pl.stored === 'free' ? 'free' : pl.stored].label)}; nothing is deleted or locked.</span></div>`;
   else if (pl.isPaid) what = `<p class="help">${pl.status === 'cancelled' ? 'Cancelled – the plan stays until ' : 'Renews on '}${esc(d(pl.periodEnd))}.${pl.status === 'past_due' ? ' The last payment did not go through; please update the payment method.' : ''}</p>`;
   else what = `<p class="help">Free includes 1 machine, 15 tests and 1 staff login, with every QC rule, charts, fix steps, reports and backups.</p>`;
@@ -81,7 +101,9 @@ export function planPage(body, ctx) {
     ['Monthly PDF report', t => (P.TIERS[t].footer ? 'With “Lab QC Free” footer' : 'No footer')],
   ];
   const cur = pl.demo ? '' : pl.tier;
-  body.innerHTML = `<div class="card set-card"><h2>Your plan ${statusChip}</h2>
+  const want = !pl.demo && !(R.lab && R.lab.foundingInterest) && pendingInterest();
+  const wantCard = want ? `<div class="note info" id="wantNote" style="margin-bottom:12px">${I('lock')}<span>You chose <b>${esc(P.TIERS[want.tier].label)}</b> on the pricing page. ${R.canManage() ? 'Reserve its founding-lab price for this lab? Nothing is charged.' : 'Ask your lab admin to reserve it.'}</span>${R.canManage() ? `<button type="button" class="btn pri sm" data-reserve="${esc(want.tier)}">Reserve ${esc(P.TIERS[want.tier].label)}</button>` : ''}</div>` : '';
+  body.innerHTML = `${wantCard}<div class="card set-card"><h2>Your plan ${statusChip}</h2>
       <div class="plan-now"><div class="pn-t">${esc(pl.label)}</div>${pl.isBeta || pl.isTrial ? `<span class="help">${pl.isBeta ? 'beta' : 'trial'} – stored plan: ${esc(P.TIERS[pl.stored].label)}</span>` : ''}</div>
       ${what}${grace}
       <div class="row" style="margin-top:12px">${trialBtn}${portal}</div></div>
@@ -90,7 +112,8 @@ export function planPage(body, ctx) {
     <div class="card set-card"><h2>Compare plans</h2><div class="tblwrap"><table class="plantbl"><caption class="sr">Lab QC plans</caption>
       <thead><tr><th scope="col">Feature</th>${P.TIER_ORDER.map(t => `<th scope="col" class="${t === cur ? 'cur' : ''}">${esc(P.TIERS[t].label)}${t === cur ? '<br><small>your plan</small>' : ''}<br><small class="pr">${esc(price(t))}</small></th>`).join('')}</tr></thead>
       <tbody>${rows.map(([n, f]) => `<tr><th scope="row">${esc(n)}</th>${P.TIER_ORDER.map(t => `<td class="${t === cur ? 'cur' : ''}">${esc(f(t))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="help" style="margin-top:10px">Founding-lab prices are locked for as long as you stay subscribed. Coming later (not in any plan yet): two-step approval, audit export, sigma metrics, EQA log.</p>
+      ${R.lab && R.lab.foundingInterest ? `<p class="help" style="margin-top:10px">${I('lock', 'xs')} ${esc(reservedText(R.lab.foundingInterest))}. We will tell you when paid plans open; choosing one stays optional until ${esc(d(CONFIG.BETA_ENDS_AT + 'T23:59:59Z'))}.</p>` : ''}
+      <p class="help" style="margin-top:10px">Founding-lab prices are kept for as long as you stay subscribed. Coming later (not in any plan yet): two-step approval, audit export, sigma metrics, EQA log.</p>
       <div class="up-foot">${upgradeButtons(pl.tier === 'free' ? 'lab' : 'labplus', true)}</div>
       ${!admin && R.cloud && !R.sandbox ? '<p class="help" style="margin-top:8px">Only a lab admin can change the plan.</p>' : ''}</div>`;
   const tg = body.querySelector('#trialGo');
@@ -98,6 +121,19 @@ export function planPage(body, ctx) {
   const pg = body.querySelector('#portalGo');
   if (pg) pg.onclick = async () => { try { const r = await apiCall('/portal', {}); location.href = r.link; } catch (e) { toast(e.message, 'err', 6000); } };
 }
+
+/* ---------- reserve the founding price (no payment, no e-mail) ---------- */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-reserve]');
+  if (!b) return;
+  e.preventDefault();
+  b.disabled = true;
+  let ok = false;
+  try { ok = await reserveFounding(b.dataset.reserve); } catch (x) { toast(x.message, 'err', 6000); }
+  b.disabled = false;
+  if (!ok) return;
+  if (location.hash === '#/settings/plan') window.dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = '#/settings/plan';
+});
 
 /* ---------- checkout (only when CONFIG.PAYMENTS_LIVE) ---------- */
 document.addEventListener('click', async e => {

@@ -7,7 +7,7 @@
 import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { esc, $, $$, fmtDate, fmtDateShort, fmtNum, fmtSD, localDate, localTime, parseNum, plural } from '../util.js';
-import { I, chip, toast, announce, emptyState, ST, friendlyError } from '../ui.js';
+import { I, chip, toast, announce, emptyState, ST, friendlyError, fieldError } from '../ui.js';
 import { ensureOperator, pickOperator } from './operator.js';
 import { amendReasonFor, lockNote } from '../lock.js';
 import { openEditCheck } from './entry.js';
@@ -240,7 +240,7 @@ function bind(main, ctx, mach, tests, rows, lotFor) {
   const sa = $('#gShowAll', main); if (sa) sa.onclick = () => { S.showAll = true; ctx.render(); };
   $('#opBtn', main).onclick = async () => { await pickOperator(); ctx.render(); };
   $('#gSave', main).onclick = () => save(main, ctx, mach, rows, lotFor);
-  main.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); if (!$('#gSave', main).disabled) save(main, ctx, mach, rows, lotFor); else toast('Nothing ready to save yet', 'err'); } };
+  main.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); if (!$('#gSave', main).disabled) save(main, ctx, mach, rows, lotFor); else save(main, ctx, mach, rows, lotFor); } };
   if (cells.length && !document.querySelector('.modal,.sheet')) { const f = cells.find(c => !c.value) || cells[0]; setTimeout(() => { if (document.contains(f) && !document.querySelector('.modal,.sheet')) f.focus({ preventScroll: true }); }, 50); }
 }
 
@@ -252,16 +252,22 @@ async function save(main, ctx, mach, rows, lotFor) {
   const held = states.filter(x => ['check', 'bad', 'early'].includes(x.st.kind));
   if (!ready.length) {
     const f = held[0] && main.querySelector(`.eg-row[data-t="${CSS.escape(held[0].t.id)}"] .cell.check input, .eg-row[data-t="${CSS.escape(held[0].t.id)}"] .cell.bad input`);
-    if (f) f.focus();
-    toast(held.length ? 'Check the marked values first' : 'Type values to save', 'err'); return;
+    // Stage A #23: say it where the problem is – under the first value that needs a check, and next to Save
+    const n = held.length;
+    const msg = n ? `${n} ${n === 1 ? 'value needs' : 'values need'} a check before saving – see the marked ${n === 1 ? 'cell' : 'cells'}` : 'Type at least one value to save';
+    const sum = $('#gSum', main);
+    if (sum) { sum.innerHTML = `<span class="ferr" role="alert">${I('triangle', 'xs')}<span>${esc(msg)}</span></span>`; }
+    if (f) fieldError(f, n === 1 ? 'Check this value first' : `Check this value first (${n} marked)`);
+    else { const c0 = main.querySelector('.eg-row input.val, input.gcell'); if (c0) c0.focus(); }
+    return;
   }
-  if (S.date > localDate()) { toast('Run date cannot be in the future. Change the run date first.', 'err', 6000); return; }
+  if (S.date > localDate()) { const g = $('#gDate', main); if (g) fieldError(g, 'Run date cannot be in the future. Change the run date first.'); else toast('Run date cannot be in the future. Change the run date first.', 'err', 6000); return; }
   if (!(await ensureOperator('Saving QC results'))) return;
   const by = R.operator();
   const list = ready.map(({ t, st }) => ({ c: D.makeCheck(R.db, { testId: t.id, lotId: st.lot.id, runDate: S.date, runTime: S.time, values: st.d.values, operator: by, tags: t._x ? ['Grid entry', 'Crossover'] : ['Grid entry'], expiredReason: D.lotExpiry(st.lot, S.date).expired ? S.expReason : '' }), t, confirmed: st.odd.length > 0 }));
   for (const x of list) if (x.t._x) { const main0 = list.find(y => y.t.id === x.t.id && !y.t._x); if (main0) x.c.crossoverOf = main0.c.id; }
   for (const x of list) { const bl = D.beforeLotStart(R.lot(x.c.lotId), S.date); if (bl) x.c.beforeLotStart = bl; }
-  if (list.some(x => D.lotExpiry(R.lot(x.c.lotId), S.date).expired) && !S.expReason) { toast('Pick why an expired lot was used', 'err'); const f = $('[data-ger]', main); if (f) f.focus(); return; }
+  if (list.some(x => D.lotExpiry(R.lot(x.c.lotId), S.date).expired) && !S.expReason) { const f = $('[data-ger]', main); if (f) fieldError(f, 'Pick why an expired lot was used', { after: f.parentElement }); else toast('Pick why an expired lot was used', 'err'); return; }
   const am = await amendReasonFor([S.date], 'These results');
   if (!am) return;
   saving = true; $('#gSave', main).disabled = true;

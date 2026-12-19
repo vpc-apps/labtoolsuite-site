@@ -4,7 +4,7 @@ import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { QC } from '../engine.js';
 import { esc, $, $$, fmtDate, fmtNum, localDate, parseNum, uid, debounce, plural, WEEKDAYS } from '../util.js';
-import { I, chip, ring, learnChip, toast, whyLink, confirmBox } from '../ui.js';
+import { I, chip, ring, learnChip, toast, whyLink, confirmBox, fieldError } from '../ui.js';
 import { ljSvg } from '../chart.js';
 import { askSetupRating } from './cloud.js';
 import { upgradeCard, showLimit } from './plan.js';
@@ -213,7 +213,7 @@ export function render(main, params, ctx) {
     $('#wzBack', main).onclick = () => { if (st.step > 0) { st.step--; draw(); window.scrollTo(0, 0); } };
     $('#wzNext', main).onclick = () => {
       const lim = limitAt(st.step); if (lim) { err.textContent = lim.title + '.'; showLimit(lim); return; }
-      const e = validate(); if (e) { err.textContent = e; return; }
+      badEl = null; const e = validate(); if (e) { err.textContent = e; if (badEl) fieldError(badEl, e); return; }   // #23: also at the field
       if (st.step < 4) { st.step++; draw(); window.scrollTo(0, 0); } else finish();
     };
     const s = st.step;
@@ -294,7 +294,8 @@ export function render(main, params, ctx) {
     if (s === 4) { if (st.rules.mode === 'custom' && !st.rules.custom.length) return 'Choose at least one rule.'; if (st.schedule.type === 'custom' && !st.schedule.days.length) return 'Pick at least one day.'; }
     return '';
   }
-  const focusBad = sel => { const el = $(sel, main); if (el) { el.classList.add('bad'); el.focus(); } };
+  let badEl = null;
+  const focusBad = sel => { badEl = $(sel, main); if (badEl) { badEl.classList.add('bad'); badEl.focus(); } };
 
   /** Plan limits: a NEW machine (step 0) or more tests (step 1) than the plan includes → upgrade card, nothing saved. */
   function limitAt(s) {

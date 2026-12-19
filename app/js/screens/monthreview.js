@@ -7,7 +7,7 @@ import { R } from '../repo.js';
 import * as D from '../domain.js';
 import * as RV from '../review.js';
 import { esc, $, $$, fmtDate, fmtDateShort, monthName, monthShort, plural, dayOf, timeOf } from '../util.js';
-import { I, chip, toast, openModal, askReason, emptyState, whyLink, announce, friendlyError } from '../ui.js';
+import { I, chip, toast, openModal, askReason, emptyState, whyLink, announce, friendlyError, fieldError } from '../ui.js';
 import { ljSvg } from '../chart.js';
 import { printAssessor } from '../assessor.js';
 import { authMessage, quietAuthError } from '../fb.js';
@@ -53,9 +53,10 @@ function openList(items, fmt, carry) {
   return `<ul class="rv-open">${items.map(o => `<li><span class="tc-ic">${I('octagon', 'sm')}</span><span><b>${esc(o.testName)}</b> <span class="muted">· ${esc(o.machine)}</span><br><small>Stop ${esc(fmtDate(o.runDate, fmt))} ${esc(o.runTime || '')} · ${esc(o.rules.map(D.ruleLabel).join(', '))} · ${o.fixStatus === 'none' ? 'no fix started' : 'fix in progress'}</small></span><a class="btn sec xs" href="#/fix/${esc(o.checkId)}">${o.fixStatus === 'none' ? 'Start fix' : 'Continue fix'}</a></li>`).join('')}</ul>${carry ? `<p class="help">You can sign with open items: they are listed on the sign-off and carried into ${esc(monthName(RV.nextMonth(carry)))}'s review.</p>` : ''}`;
 }
 function arrowHtml(a) {
-  if (a === 'up') return `<span class="ar up" title="Up more than the flag limit" aria-label="up more than the flag limit">${I('arrow-up', 'xs')}</span>`;
-  if (a === 'upf') return `<span class="ar fl" title="Up a little" aria-label="up a little">${I('arrow-up', 'xs')}</span>`;
-  if (a === 'dn') return `<span class="ar dn" title="Down" aria-label="down">${I('arrow-dn', 'xs')}</span>`;
+  // Stage A #22: for a CV, down is better – say it in words next to the arrow, never an arrow alone
+  if (a === 'up') return `<span class="ar up" title="CV up more than the flag limit">${I('arrow-up', 'xs')}worse</span>`;
+  if (a === 'upf') return `<span class="ar fl" title="CV up a little (below the flag limit)">${I('arrow-up', 'xs')}slightly worse</span>`;
+  if (a === 'dn') return `<span class="ar dn" title="CV down">${I('arrow-dn', 'xs')}better</span>`;
   return '';
 }
 function page(month, rv, fmt, ro) {
@@ -85,8 +86,8 @@ function page(month, rv, fmt, ro) {
       <td class="rvck">${ro ? (ok ? I('check', 'sm') : '') : `<input type="checkbox" class="rvchk" data-ok="${esc(x.test.id)}" ${ok ? 'checked' : ''} aria-label="Reviewed: ${esc(x.test.name)}">`}</td>
       <td class="tname"><b>${esc(x.test.name)}</b><small>${esc(x.machine)}${x.unit ? ' · ' + esc(x.unit) : ''}</small>${x.flags.map(f => `<span class="rc-flag">${I('triangle', 'xs')}${esc(f.text)}</span>`).join('')}${n.note && !open ? `<span class="rc-note">${I('note', 'xs')}${esc(n.note)}</span>` : ''}</td>
       <td class="n">${x.n}</td>
-      <td class="cvc">${x.levels.map(lv => `<span class="cvl"><span class="lvn">L${lv.idx + 1}</span> ${isFinite(lv.cv) ? lv.cv.toFixed(1) + '%' : '–'} <span class="muted">(${isFinite(lv.prev.cv) ? lv.prev.cv.toFixed(1) + '%' : '–'})</span>${arrowHtml(RV.cvArrow(lv.cvChange, cfg))}${isFinite(lv.targetCv) ? `<span class="muted tcv" title="CV of the SD your limits are built on"> · limits ${lv.targetCv.toFixed(1)}%</span>` : ''}</span>`).join('')}</td>
-      <td class="rvstops">${x.stops ? `<b>${x.stops}</b> ${stopsOpen ? `<span class="v-s">${stopsOpen} open</span>` : '<span class="muted">resolved</span>'}` : '<span class="muted">0</span>'}</td>
+      <td class="cvc">${x.levels.map(lv => `<span class="cvl"><span class="cvv"><span class="lvn">L${lv.idx + 1}</span><span>${isFinite(lv.cv) ? lv.cv.toFixed(1) + '%' : '–'}</span><span class="muted">(${isFinite(lv.prev.cv) ? lv.prev.cv.toFixed(1) + '%' : '–'})</span>${arrowHtml(RV.cvArrow(lv.cvChange, cfg))}</span>${isFinite(lv.targetCv) ? `<span class="muted tcv" title="CV of the SD your limits are built on">limits ${lv.targetCv.toFixed(1)}%</span>` : ''}</span>`).join('')}</td>
+      <td class="rvstops">${x.stops ? `<b>${x.stops}</b> ${stopsOpen ? `<span class="v-s">${stopsOpen} open</span>` : '<span class="muted">resolved</span>'}` : '<span class="muted"><span class="rv-sl">Stops </span>0</span>'}</td>
       <td class="act"><button type="button" class="btn ghost sm" data-expand="${esc(x.test.id)}" aria-expanded="${open}" aria-controls="rx-${esc(x.test.id)}">${open ? 'Hide' : 'Chart'}</button></td></tr>
       ${open ? `<tr class="expand" id="rx-${esc(x.test.id)}"><td colspan="6"><div class="mini2 rc-ch" style="grid-template-columns:repeat(${Math.max(1, x.levels.length)},1fr)">${x.levels.map(lv => `<figure class="mc"><figcaption>${esc(lv.name)} · ${esc(monthName(month).split(' ')[0])}</figcaption>${ljSvg({ W: 300, H: 96, compact: true, zr: 3.7, inset: 4, pts: lv.pts, aria: x.test.name + ' ' + lv.name })}</figure>`).join('')}</div>
         ${ro ? (n.note ? `<p class="rc-note">${esc(n.note)}</p>` : '') : `<div class="note-row rc-edit"><label class="sr" for="nt-${esc(x.test.id)}">Review note for ${esc(x.test.name)}</label><input class="inp" id="nt-${esc(x.test.id)}" maxlength="1000" placeholder="${x.flagged ? 'Note required for a flagged test' : 'Add a review note (optional)'} – e.g. CV up after noisy vials mid-month" value="${esc(n.note || '')}"><button type="button" class="btn sec" data-notesave="${esc(x.test.id)}">Save note</button><button type="button" class="btn pri" data-fine="${esc(x.test.id)}">${I('check-circle', 'sm')}Looks fine</button></div><span class="help" id="nterr-${esc(x.test.id)}" style="color:var(--stop)" hidden></span>`}</td></tr>` : ''}`;
@@ -223,7 +224,7 @@ function bind(main, ctx, month, rv) {
     const n0 = (draftOf(month).tests || {})[id] || {};
     if (on && card && card.flagged && !String(n0.note || '').trim()) {
       // a flagged test is marked reviewed only with a note (Stage A #10)
-      b.checked = false; ui.open[id] = true; rerender(); toast('Write a short note for this flagged test first, then press "Looks fine".', 'err', 5000); keepFocus('#nt-' + CSS.escape(id)); return;
+      b.checked = false; ui.open[id] = true; rerender(); fieldError($('#nt-' + CSS.escape(id), $('#main')), 'Write a short note for this flagged test first, then press "Looks fine".'); return;
     }
     await saveDraft(month, d => { const n = d.tests[id] || {}; n.ok = on; n.at = new Date().toISOString(); n.by = R.signerName(); d.tests[id] = n; });
     rerender(); keepFocus(`[data-ok="${CSS.escape(id)}"]`);
@@ -252,7 +253,7 @@ function bind(main, ctx, month, rv) {
     if (sb.disabled) return;
     const cloud = !!R.user;
     const initials = (cloud ? ui.initials : ui.signer).trim().toUpperCase();
-    if (!initials && !cloud) { toast('Pick the person signing first', 'err'); return; }
+    if (!initials && !cloud) { const w = who; if (w) fieldError(w, 'Pick the person signing first'); else toast('Pick the person signing first', 'err'); return; }
     if (!(await reauthenticate('Confirm it is you to sign ' + monthName(month)))) return;
     const st = R.db.staff.find(s => s.initials === initials);
     // repo.signReview replaces name, role and uid with the signed-in account's own

@@ -1,7 +1,7 @@
 /* Lab QC app – boot, hash router and app shell (desktop sidebar, phone bottom bar). */
 import { R } from './repo.js';
 import { esc, $, $$, initialsOf, monthName } from './util.js';
-import { I, iconSprite, logoMark, logo, toast, clearToasts, openModal } from './ui.js';
+import { I, iconSprite, logoMark, logo, toast, clearToasts, clearErrorToasts, openModal } from './ui.js';
 import { openStops } from './domain.js';
 import { openWhy, maybeTour } from './screens/help.js';
 import { openEntry } from './screens/entry.js';
@@ -198,7 +198,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-skip]')) { const m = $('#main'); if (m) { m.setAttribute('tabindex', '-1'); m.focus(); } return; }
 });
 let booted = false;   // a link clicked while "Opening your lab…" is shown must not render a screen before the lab is open
-window.addEventListener('hashchange', () => { if (!booted) return; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (!booted) return; clearErrorToasts(); render(); window.scrollTo(0, 0); });
 /* keyboard: N = Enter QC, Ctrl+U = change who is entering (Stage 2 #3/#14); never while typing or with a dialog open */
 document.addEventListener('keydown', async e => {
   if (!booted || e.defaultPrevented) return;

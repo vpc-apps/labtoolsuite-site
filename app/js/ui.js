@@ -296,8 +296,45 @@ export function toast(msg, kind = '', ms = 4000, key = '') {
   t.className = 'toast ' + kind; t.dataset.key = key;
   t.innerHTML = (kind === 'err' ? I('triangle') : I('check-circle')) + '<span>' + esc(msg) + '</span>';
   if (!merge) { toastWrap.replaceChildren(t); }
+  toastWrap.classList.toggle('has-err', kind === 'err');   // desktop: error messages at the top centre, away from Help / Feedback
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.remove(), Math.max(ms, kind === 'err' ? 6000 : 0));
+  toastTimer = setTimeout(() => t.remove(), Math.max(ms, kind === 'err' ? 5000 : 0));
+}
+/** Remove error toasts only (on every screen change: an error belongs to the screen it happened on, Stage A #23). */
+export function clearErrorToasts() { if (toastWrap && toastWrap.querySelector('.toast.err')) { clearTimeout(toastTimer); toastWrap.replaceChildren(); } }
+
+/**
+ * Show a problem AT the field (Stage A #23): red border, aria-invalid, a message right under the field (linked with
+ * aria-describedby, announced), focus moved to the field. The message goes away as soon as the field is changed.
+ * `el` is an input/select/textarea (or any focusable element); returns false so callers can `return fieldError(...)`.
+ */
+export function fieldError(el, msg, opts = {}) {
+  if (!el) return false;
+  const id = (el.id || ('f' + Math.random().toString(36).slice(2, 8))) + '-err';
+  if (!el.id) el.id = id.slice(0, -4);
+  let m = document.getElementById(id);
+  if (!m) {
+    m = document.createElement('span'); m.id = id; m.className = 'ferr'; m.setAttribute('role', 'alert');
+    const anchor = opts.after || el.closest('.inpw, .selw') || el;
+    anchor.insertAdjacentElement('afterend', m);
+  }
+  m.hidden = false;
+  m.innerHTML = I('triangle', 'xs') + '<span>' + esc(msg) + '</span>';
+  el.classList.add('bad'); el.setAttribute('aria-invalid', 'true');
+  const ids = (el.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
+  if (!ids.includes(id)) el.setAttribute('aria-describedby', [id].concat(ids).join(' '));
+  if (opts.focus !== false) { try { el.focus({ preventScroll: false }); if (el.scrollIntoView) el.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ } }
+  const clear = () => { clearFieldError(el); el.removeEventListener('input', clear); el.removeEventListener('change', clear); };
+  el.addEventListener('input', clear); el.addEventListener('change', clear);
+  return false;
+}
+export function clearFieldError(el) {
+  if (!el) return;
+  el.classList.remove('bad'); el.removeAttribute('aria-invalid');
+  const id = el.id + '-err', m = document.getElementById(id);
+  if (m) m.remove();
+  const ids = (el.getAttribute('aria-describedby') || '').split(' ').filter(x => x && x !== id);
+  if (ids.length) el.setAttribute('aria-describedby', ids.join(' ')); else el.removeAttribute('aria-describedby');
 }
 /** Remove any toast (on a lab switch, so a message never leaks into another lab). */
 export function clearToasts() { clearTimeout(toastTimer); if (toastWrap) toastWrap.replaceChildren(); }

@@ -1578,3 +1578,31 @@ tr.expand td{background:#FBFCFE;padding:16px 20px}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
 .modal[aria-busy="true"] .modal-f .btn[disabled]{opacity:.75;cursor:progress}
+
+/* ---------- Stage A #19: tablet (761–1180 px) Today – one column, "Needs attention" above the table, KPIs in one row ---------- */
+@media (min-width:761px) and (max-width:1180px){
+  .today-grid,.today-grid:not(.has-attn):not(.has-setup){grid-template-columns:minmax(0,1fr);grid-template-areas:"attn" "main" "setup";grid-template-rows:auto;gap:var(--s4)}
+  .kpis.pg-stats{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+  .kpis.pg-stats .kpi{padding:12px 14px;border-top:0!important;border-right:1px solid var(--line)}
+  .kpis.pg-stats .kpi:last-child{border-right:0}
+  details.attn>summary{min-height:48px}
+}
+
+/* ---------- Stage A #22: review CV cells – value, last month and the better/worse word on one line ---------- */
+.cvc .cvl{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;row-gap:0;white-space:nowrap}
+.cvc .cvv{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.cvc .ar{min-width:0;justify-content:flex-start;gap:2px;font-weight:600;font-size:var(--fs-xs)}
+.cvc .tcv{font-size:var(--fs-xs)}
+.rv-sl{display:none}
+@media (max-width:760px){.rv-sl{display:inline}}
+
+/* ---------- Stage A #23: problems shown at the field ---------- */
+.ferr{display:flex;align-items:flex-start;gap:6px;margin-top:6px;color:var(--stop);font-size:var(--fs-sm);font-weight:500;line-height:1.35}
+.ferr .i{flex:none;margin-top:2px}
+.ferr[hidden]{display:none}
+select.bad,textarea.bad,.inp.bad,input.bad{border-color:var(--stop-s);box-shadow:0 0 0 3px rgba(180,35,24,.12)}
+@media (min-width:761px){.toastwrap.has-err{top:16px;bottom:auto;left:50%;transform:translateX(-50%);align-items:center}}
+.cvc .cvv{flex:none}
+.cvc .cvv>*,.cvc .ar,.cvc .ar.fl{display:inline-flex;flex:none;white-space:nowrap}
+.cvc .ar.fl{margin:0;font-size:var(--fs-xs);font-weight:600}
+@media (min-width:761px){.cvc .cvl{flex-wrap:nowrap}}

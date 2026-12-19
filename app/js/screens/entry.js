@@ -3,7 +3,7 @@
 import { R } from '../repo.js';
 import * as D from '../domain.js';
 import { esc, $, $$, fmtDate, fmtDateShort, localDate, localTime, parseNum, fmtNum, plural, debounce, dayOf } from '../util.js';
-import { I, chip, ring, openSheet, openModal, askReason, toast, announce, levelBlock, setGauge, ST, limitsLine, whyLink, learnChip, friendlyError } from '../ui.js';
+import { I, chip, ring, openSheet, openModal, askReason, toast, announce, levelBlock, setGauge, ST, limitsLine, whyLink, learnChip, friendlyError, fieldError } from '../ui.js';
 import { ensureOperator } from './operator.js';
 import { amendReasonFor, lockNote } from '../lock.js';
 
@@ -251,7 +251,7 @@ export async function openEditCheck(ctx, checkId, o) {
     title: 'Correct a saved result', body, wide: true,
     actions: [{ label: `${I('trash', 'sm')}Delete result`, cls: 'dangerl', value: 'delete' }, { label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Save change', cls: 'pri', value: 'ok' }],
     onOpen: el => { const t = el.querySelector('#reasonTxt'); const clear = () => { t.classList.remove('bad'); el.querySelector('#reasonErr').hidden = true; }; t.addEventListener('input', clear); el.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { el.querySelectorAll('[data-r]').forEach(x => x.classList.toggle('on', x === b)); t.value = b.dataset.r; clear(); }); },
-    validate: (el, val) => { if (val !== 'ok') return true; const dd = el.querySelector('#ed-date'); if (dd.value > localDate()) { dd.classList.add('bad'); toast('The run date is in the future', 'err'); return false; } const ok = !!el.querySelector('#reasonTxt').value.trim(); el.querySelector('#reasonErr').hidden = ok; if (!ok) el.querySelector('#reasonTxt').classList.add('bad'); return ok; },
+    validate: (el, val) => { if (val !== 'ok') return true; const dd = el.querySelector('#ed-date'); if (dd.value > localDate()) { fieldError(dd, 'The run date is in the future'); return false; } const ok = !!el.querySelector('#reasonTxt').value.trim(); el.querySelector('#reasonErr').hidden = ok; if (!ok) el.querySelector('#reasonTxt').classList.add('bad'); return ok; },
     collect: (el, val) => val === 'ok' ? { values: Object.fromEntries([...el.querySelectorAll('[data-lv]')].map(i => [i.dataset.lv, i.value])), runDate: el.querySelector('#ed-date').value, runTime: el.querySelector('#ed-time').value, reason: el.querySelector('#reasonTxt').value.trim() } : val,
   });
   if (!v || v === 'cancel') return null;

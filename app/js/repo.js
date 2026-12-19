@@ -585,9 +585,28 @@ export const R = {
     const o = this.otherMembers();
     return o.length ? (o.length === 1 ? '1 other person uses' : o.length + ' other people use') + ' this lab (' + o.map(x => x.name || x.email || '').filter(Boolean).join(', ') + '). Hand the lab over to another admin in Settings → People, or remove them there first.' : '';
   },
+  /** Does this lab have a running paid subscription that must be cancelled before the lab is deleted (H2)? */
+  planNeedsCancel() {
+    const p = (this.home && this.home.planRaw) || (this.lab && this.lab.plan) || {};   // the server-written plan map
+    return !!(this.cloud && !this.sandbox && p.subscriptionId && p.tier && p.tier !== 'free' && ['active', 'past_due', 'trialing'].includes(p.status));
+  },
+  /**
+   * H2: a deleted lab must never be charged again. Before deleting, the lab's subscription is cancelled through the
+   * plan-check server; if that fails, NOTHING is deleted (code 'plan-cancel').
+   */
+  async cancelPlanForDeletion() {
+    if (!this.planNeedsCancel()) return false;
+    const { apiCall } = await import('./api.js');
+    try { await apiCall('/subscription/cancel', { reason: 'delete-lab' }, { always: true }); }
+    catch (e) {
+      throw Object.assign(new Error('Your paid plan could not be cancelled first (' + e.message + '), so nothing was deleted. If it asks you to sign in again: sign out, sign in and delete within 10 minutes. Or cancel the plan in Plan & billing → Invoices and billing.'), { code: 'plan-cancel', plain: true });
+    }
+    return true;
+  },
   /** Delete this lab and everything in it; the account stays (FIX_BATCH #13). */
   async deleteThisLab(onProgress) {
     const why = this.deleteLabProblem(); if (why) throw new Error(why);
+    await this.cancelPlanForDeletion();
     await this.home.deleteLab(onProgress);
   },
 
