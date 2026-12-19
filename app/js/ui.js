@@ -144,7 +144,7 @@ function trapKeys(root, onEsc) {
     if (e.key === 'Escape') { if (overlayStack[overlayStack.length - 1] === root) { e.stopPropagation(); onEsc(); } }
     if (e.key === 'Tab' && overlayStack[overlayStack.length - 1] === root) {
       const f = $$('button:not([disabled]),[href],input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])', root).filter(x => x.offsetParent !== null);
-      if (!f.length) return;
+      if (!f.length) { e.preventDefault(); return; }   // e.g. a dialog busy with every control disabled
       if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
@@ -192,13 +192,47 @@ export function openModal(o) {
       <div class="modal-f">${(o.actions || [{ label: 'OK', cls: 'pri', value: true }]).map((a, i) => `<button class="btn ${a.cls || 'sec'}" data-a="${i}" ${a.id ? `id="${a.id}"` : ''}>${a.label}</button>`).join('')}</div>`;
     document.body.append(scrim, el);
     overlayStack.push(el);
-    let done = false;
+    let done = false, busy = false;
+    const close = () => { done = true; untrap(); scrim.remove(); el.remove(); overlayStack = overlayStack.filter(x => x !== el); if (prevFocus && prevFocus.focus && document.contains(prevFocus)) prevFocus.focus(); };
     const finish = v => {
-      if (done) return;
+      if (done || busy) return;   // a running action cannot be closed (Escape, scrim, X and Cancel do nothing)
       if (o.validate && v && v !== 'cancel') { const ok = o.validate(el, v); if (!ok) return; }
-      done = true; untrap(); scrim.remove(); el.remove(); overlayStack = overlayStack.filter(x => x !== el);
-      if (prevFocus && prevFocus.focus && document.contains(prevFocus)) prevFocus.focus();
+      if (o.run && v && v !== 'cancel') { runBusy(v); return; }
+      close();
       resolve(o.collect && v && v !== 'cancel' ? o.collect(el, v) : v);
+    };
+    /* o.run(el, status, value): long action (delete, leave) done INSIDE the dialog. While it runs every button and
+       field is disabled, the action button shows a spinner + o.busyLabel, and a live status line says o.busyText.
+       On success the dialog closes (or stays, busy, with o.stayOpen, for a page that reloads next); on failure
+       o.runError(e) is shown in the dialog (an empty string = no message) and everything is enabled again. */
+    const runBusy = async v => {
+      busy = true;
+      const ctl = [...el.querySelectorAll('.modal-f .btn,[data-x],.modal-b input,.modal-b button,.modal-b select,.modal-b textarea')].filter(x => !x.disabled);
+      ctl.forEach(x => { x.disabled = true; });
+      const go = el.querySelector(`.modal-f [data-a="${(o.actions || []).findIndex(a => a.value === v)}"]`), goHTML = go ? go.innerHTML : '';
+      if (go) go.innerHTML = `<span class="spin" aria-hidden="true"></span>${esc(o.busyLabel || 'Working…')}`;
+      const old = el.querySelector('.mbusy,.merr'); if (old) old.remove();
+      const st = document.createElement('div'); st.className = 'mbusy'; st.setAttribute('role', 'status'); st.setAttribute('aria-live', 'polite');
+      st.innerHTML = `<span class="spin" aria-hidden="true"></span><span><b class="mb-t">${esc(o.busyText || 'Working… please keep this page open.')}</b><span class="mb-n"></span></span>`;
+      el.querySelector('.modal-b').append(st); el.setAttribute('aria-busy', 'true'); el.setAttribute('tabindex', '-1'); el.focus();
+      const status = {
+        set(d, t) { st.querySelector('.mb-n').textContent = t ? ` ${d} of ${t} done.` : ''; },
+        text(t) { st.querySelector('.mb-t').textContent = t; },
+      };
+      try {
+        const r = await o.run(el, status, v);
+        if (o.stayOpen) { done = true; resolve(r === undefined ? v : r); return; }
+        busy = false; close(); resolve(r === undefined ? v : r);
+      } catch (e) {
+        busy = false; el.removeAttribute('aria-busy'); st.remove();
+        ctl.forEach(x => { x.disabled = false; }); if (go) go.innerHTML = goHTML;
+        const msg = o.runError ? o.runError(e) : String((e && e.message) || e);
+        if (msg) {
+          const er = document.createElement('div'); er.className = 'note stop merr'; er.setAttribute('role', 'alert');
+          er.innerHTML = `${I('triangle')}<span>${esc(msg)}</span>`; el.querySelector('.modal-b').append(er);
+        }
+        if (go) go.focus();
+      }
     };
     const untrap = trapKeys(el, () => finish(null));
     scrim.onclick = () => finish(null);
@@ -241,7 +275,7 @@ export function openDrawer(title, html) {
   const scrim = document.createElement('div'); scrim.className = 'scrim'; scrim.style.zIndex = 85;
   const el = document.createElement('aside');
   el.className = 'drawer'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
-  el.innerHTML = `<div class="sh-head"><div><div class="sh-k">${I('help', 'xs')} Why?</div><h2>${esc(title)}</h2></div><button class="icon-btn" data-close aria-label="Close help">${I('x')}</button></div><div class="sh-body">${html}</div>`;
+  el.innerHTML = `<div class="sh-head"><div><div class="sh-k">${I('help', 'xs')} Help</div><h2>${esc(title)}</h2></div><button class="icon-btn" data-close aria-label="Close help">${I('x')}</button></div><div class="sh-body">${html}</div>`;
   document.body.append(scrim, el);
   overlayStack.push(el);
   const close = () => { untrap(); scrim.remove(); el.remove(); overlayStack = overlayStack.filter(x => x !== el); if (prevFocus && prevFocus.focus) prevFocus.focus(); };
@@ -284,7 +318,7 @@ const ART = {
 export function emptyState(art, title, text, btnHtml) {
   return `<div class="card empty">${ART[art] || ART.flask}${title ? `<h3>${esc(title)}</h3>` : ''}<p>${text}</p>${btnHtml || ''}</div>`;
 }
-export const whyLink = (topic, label = 'Why?') => `<button type="button" class="why" data-why="${esc(topic)}" ${label ? '' : 'aria-label="Why? Help"'}>${I('help', 'sm')}${esc(label)}</button>`;
+export const whyLink = (topic, label = '') => `<button type="button" class="why" data-why="${esc(topic)}" ${label ? '' : 'aria-label="Help"'}>${I('help', 'sm')}${esc(label)}</button>`;
 
 /**
  * A plain sentence for an error (FIX_BATCH #1): rules denials from the server never show the raw

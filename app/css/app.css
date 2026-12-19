@@ -1568,3 +1568,13 @@ tr.expand td{background:#FBFCFE;padding:16px 20px}
 }
 .np-opt{display:flex;gap:10px;align-items:flex-start;margin:14px 0 4px;cursor:pointer}
 .np-opt input{width:20px;height:20px;accent-color:var(--brand);margin-top:2px;flex:none}
+
+/* busy dialog (long delete / leave actions run inside the dialog, ui.openModal o.run) */
+.mbusy{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:10px 12px;border-radius:var(--r);background:var(--teal-t);color:#0B4A45;font-size:var(--fs-sm);line-height:1.45}
+.mbusy .mb-t{font-weight:600}
+.merr{margin-top:14px}
+.spin{display:inline-block;flex:none;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-3px;margin-right:8px}
+.mbusy .spin{margin:2px 0 0}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
+.modal[aria-busy="true"] .modal-f .btn[disabled]{opacity:.75;cursor:progress}

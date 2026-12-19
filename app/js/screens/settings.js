@@ -83,7 +83,7 @@ function account(body, ctx) {
     ${isLabOwner() && R.lab ? deleteLabCard() : ''}
     ${isLabOwner() || !R.home || !R.home.labId
     ? `<div class="card set-card danger-zone"><h2>Delete account and lab data</h2><p class="help">Deletes your account and your lab <b>${esc(R.lab ? R.lab.name : '')}</b> with all its tests, QC results, fixes and audit log. This cannot be undone; download a backup first.</p>
-      ${R.deleteLabProblem() ? `<div class="note warn" style="margin:10px 0" id="delBlocked">${I('users')}<span>${esc(R.deleteLabProblem())} <a class="linkbtn" href="#/settings/staff">Staff & roles</a></span></div>` : ''}
+      ${R.deleteLabProblem() ? `<div class="note warn" style="margin:10px 0" id="delBlocked">${I('users')}<span>${esc(R.deleteLabProblem())} <a class="linkbtn" href="#/settings/staff">People</a></span></div>` : ''}
       <button class="btn dangerl" id="delAcct" ${R.deleteLabProblem() ? 'disabled' : ''}>${I('trash', 'sm')}Delete account and lab data</button></div>`
     : `<div class="card set-card danger-zone"><h2>Leave this lab and delete my account</h2><p class="help">Deletes your sign-in and removes you from <b>${esc(R.lab ? R.lab.name : '')}</b>. The lab and all its records stay with the person who created it; only they can delete the lab.</p>
       <button class="btn dangerl" id="delAcct">${I('trash', 'sm')}Leave this lab and delete my account</button></div>`}`;
@@ -95,7 +95,7 @@ function account(body, ctx) {
 function deleteLabCard() {
   const why = R.deleteLabProblem();
   return `<div class="card set-card danger-zone" id="delLabCard"><h2>Delete this lab</h2><p class="help">Deletes <b>${esc(R.lab.name)}</b> with all its tests, QC results, fixes, reviews and audit log. Your account stays: you can then start a new lab or join another one. This cannot be undone; download a backup first.</p>
-    ${why ? `<div class="note warn" style="margin:10px 0">${I('users')}<span>${esc(why)} <a class="linkbtn" href="#/settings/staff">Staff & roles</a></span></div>` : ''}
+    ${why ? `<div class="note warn" style="margin:10px 0">${I('users')}<span>${esc(why)} <a class="linkbtn" href="#/settings/staff">People</a></span></div>` : ''}
     <button class="btn dangerl" id="delLab" ${why ? 'disabled' : ''}>${I('trash', 'sm')}Delete this lab…</button></div>`;
 }
 async function deleteLabFlow() {
@@ -112,16 +112,20 @@ async function deleteLabFlow() {
     actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Delete the lab', cls: 'danger', value: 'ok', id: 'dlGo' }],
     onOpen: el => { el.querySelector('#dlBackup').onclick = () => downloadBackup(); },
     validate: el => { const ok = el.querySelector('#dlType').value.trim().toLowerCase() === name.trim().toLowerCase(); el.querySelector('#dlErr').hidden = ok; if (!ok) el.querySelector('#dlType').classList.add('bad'); return ok; },
+    // the deletion runs inside the dialog: busy state, cannot be closed, error shown here (owner feedback 12-18)
+    busyLabel: 'Deleting…', busyText: 'Deleting… this can take up to a minute. Please keep this page open.', stayOpen: true,
+    run: async (el, st) => {
+      if (!navigator.onLine) throw Object.assign(new Error('Deleting needs an internet connection. Connect and try again.'), { plain: true });
+      R.signingOut = true;
+      try { await R.deleteThisLab((d, t) => st.set(d, t)); }
+      catch (e) { R.signingOut = false; throw e; }
+      st.text('The lab is deleted. Opening the start page…'); st.set(0, 0);
+      return 'ok';
+    },
+    runError: e => e.plain ? e.message : 'Could not delete the lab: ' + friendlyError(e) + ' Try again; it continues where it stopped.',
   });
   if (v !== 'ok') return;
-  if (!navigator.onLine) { toast('Deleting needs an internet connection. Connect and try again.', 'err', 6000); return; }
-  const prog = progressBox('Deleting the lab…', 'Please keep this page open.');
-  try {
-    R.signingOut = true;
-    await R.deleteThisLab((d, t) => prog.set(d, t));
-    prog.close();
-    location.replace('/app/?labdeleted=1#/welcome');
-  } catch (e) { R.signingOut = false; prog.close(); toast('Could not delete the lab: ' + friendlyError(e), 'err', 8000); }
+  location.replace('/app/?labdeleted=1#/welcome');
 }
 async function downloadBackup() {
   try {

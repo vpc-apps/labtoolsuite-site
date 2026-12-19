@@ -1,4 +1,4 @@
-/* Lab QC – Settings → Staff & roles: staff logins (cloud: roles, join codes, remove, leave) and operators
+/* Lab QC – Settings → People: staff logins (cloud: roles, join codes, remove, leave) and operators
    (initials picked as "Entered by" on shared bench PCs – every plan, no login needed). */
 import { R } from '../repo.js';
 import * as D from '../domain.js';
@@ -125,9 +125,20 @@ function bindMembers(body, ctx) {
   if (lv) lv.onclick = async () => {
     const why = M.leaveProblem(members(), owner, me);
     if (why) { toast(why, 'err', 7000); return; }
-    if (!(await confirmBox('Leave ' + esc(R.lab.name) + '?', 'You will no longer see this lab. The lab and everything you entered stay. To come back, ask the admin for a new join code.', 'Leave the lab', true))) return;
-    try { await R._audit('leave', 'member', me, null, null, 'Left the lab: ' + (R.memberName() || (R.user && R.user.email) || '')); await R.home.leaveLab(); location.replace('/app/#/welcome'); }
-    catch (e) { toast(e.message, 'err', 6000); }
+    // the leave runs inside the dialog: busy state, cannot be closed, error shown here (owner feedback 12-18)
+    const v = await openModal({
+      title: 'Leave ' + R.lab.name + '?', body: `<p class="muted" style="font-size:15px">You will no longer see this lab. The lab and everything you entered stay. To come back, ask the admin for a new join code.</p>`,
+      actions: [{ label: 'Cancel', cls: 'sec', value: 'cancel' }, { label: 'Leave the lab', cls: 'danger', value: 'ok', id: 'leaveGo' }],
+      busyLabel: 'Leaving…', busyText: 'Leaving the lab… this can take up to a minute. Please keep this page open.',
+      run: async () => {
+        if (!navigator.onLine) throw new Error('Leaving needs an internet connection. Connect and try again.');
+        try { await R._audit('leave', 'member', me, null, null, 'Left the lab: ' + (R.memberName() || (R.user && R.user.email) || '')); } catch (e) { /* the leave itself matters more */ }
+        await R.home.leaveLab();
+        return 'ok';
+      },
+      runError: e => 'Could not leave the lab: ' + friendlyError(e),
+    });
+    if (v === 'ok') location.replace('/app/#/welcome');
   };
   const ms = $('#mySave', body);
   if (ms) ms.onclick = async () => {

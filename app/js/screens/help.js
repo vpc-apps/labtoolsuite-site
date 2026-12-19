@@ -1,4 +1,4 @@
-/* Lab QC – built-in help: one "Why?" drawer per section, and a 3-step first-visit tour (skippable). */
+/* Lab QC – built-in help: one help drawer per topic (the ? buttons), and a 3-step first-visit tour (skippable). */
 import { openDrawer, I } from '../ui.js';
 import { ljSvg } from '../chart.js';
 import { device } from '../store.js';
@@ -57,7 +57,7 @@ export const HELP = {
   account: { title: 'Your account', html: `<p>You sign in with your email and password, or with Google. Your lab is saved in your account and on this device for offline use.</p><ul><li><b>Shared bench PC:</b> sign out when you finish; this browser's offline copy is removed.</li><li><b>Forgot your password?</b> Reset it by email.</li><li><b>Delete account and lab data</b> removes the lab and everything in it – download a backup first.</li></ul><p>Staff who join a lab with a code have their own account; leaving a lab keeps the account.</p>` },
   members: { title: 'Staff logins, roles and join codes', html: `<p>In a lab with an account, each person can sign in with <b>their own login</b>. Their <b>role</b> decides what they can change:</p>
     <ul><li><b>Technician</b> – enters QC, records fixes and “not run”. Cannot change targets, tests, lots or settings.</li><li><b>Supervisor</b> – also changes tests, lots and targets, and reviews and signs the month.</li><li><b>Admin</b> – also invites staff, changes roles, removes people and looks after the plan.</li></ul>
-    <h3>Inviting someone</h3><p>An admin creates a <b>join code</b> in Settings → Staff & roles (valid for 7 days, for one person or several). The person signs up or logs in, chooses <b>Join an existing lab</b> on the welcome screen and types the code. The role comes with the code, so nobody can pick their own role.</p>
+    <h3>Inviting someone</h3><p>An admin creates a <b>join code</b> in Settings → People (valid for 7 days, for one person or several). The person signs up or logs in, chooses <b>Join an existing lab</b> on the welcome screen and types the code. The role comes with the code, so nobody can pick their own role.</p>
     <h3>Shared bench PC</h3><p>Staff without a login can still be picked as <b>Entered by</b> – the operator list works on every plan.</p>
     <p>The person who created the lab always stays an admin. Anyone else can leave the lab; what they entered stays, with their initials, in the records and the audit log.</p>` },
   audit: { title: 'The audit log', html: `<p>Every change in Lab QC is recorded: who (initials and, in an account, the login), when, and what changed – results added, edited or deleted with their reason, targets, lots, sign-offs, amendments, roles and join codes.</p>

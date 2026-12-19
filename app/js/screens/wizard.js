@@ -75,7 +75,7 @@ export function render(main, params, ctx) {
   function stepMachine() {
     const ms = R.db.machines;
     const m = st.machine;
-    return `<h1 class="wz-q">Which machine runs this test?</h1><div class="wz-ctx">The analyser or instrument. ${whyLink('today', 'Why?')}</div>
+    return `<h1 class="wz-q">Which machine runs this test?</h1><div class="wz-ctx">The analyser or instrument. ${whyLink('today', '')}</div>
       ${ms.length ? `<div class="mcards" role="radiogroup" aria-label="Machine">${ms.map(x => `<button class="choice ${m.mode === 'existing' && m.id === x.id ? 'on' : ''}" role="radio" aria-checked="${m.mode === 'existing' && m.id === x.id}" data-mid="${esc(x.id)}"><span class="ci">${I('cpu', 'lg')}</span><b>${esc(x.name)}</b><span class="d">${plural(D.testsOfMachine(R.db, x.id).length, 'test')}</span><span class="radio"></span></button>`).join('')}
         <button class="choice ${m.mode === 'new' ? 'on' : ''}" role="radio" aria-checked="${m.mode === 'new'}" data-mid="new"><span class="ci g">${I('plus', 'lg')}</span><b>Another machine</b><span class="d">Add a new analyser</span><span class="radio"></span></button></div>` : ''}
       ${m.mode === 'new' ? `<div class="card wzcard" style="margin-top:16px"><h3>${I('cpu', 'sm')}New machine</h3>
@@ -107,7 +107,7 @@ export function render(main, params, ctx) {
   function stepControl() {
     const c = st.control;
     const lotsOnMachine = st.machine.mode === 'existing' ? R.db.lots.filter(l => l.machineId === st.machine.id && l.status !== 'retired') : [];
-    return `<h1 class="wz-q">Which control do you use?</h1><div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span><span class="chip neutral">${I('flask')}${esc(st.tests.map(t => t.name).slice(0, 3).join(', '))}${st.tests.length > 3 ? ' +' + (st.tests.length - 3) : ''}</span> ${whyLink('lots')}</div>
+    return `<h1 class="wz-q">Which control do you use?</h1><div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span><span class="chip neutral">${I('flask')}${esc(st.tests.map(t => t.name).slice(0, 3).join(', '))}${st.tests.length > 3 ? ' +' + (st.tests.length - 3) : ''}</span> ${whyLink('lots', '')}</div>
       ${lotsOnMachine.length ? `<div class="card wzcard"><h3>${I('vial', 'sm')}Use a control already on this machine?</h3><div class="mcards">${lotsOnMachine.map(l => `<button class="choice ${c.reuseLotId === l.id ? 'on' : ''}" data-reuse="${esc(l.id)}"><span class="ci">${I('vial', 'lg')}</span><b>Lot ${esc(l.lotNo || '–')}</b><span class="d">${esc([l.brand, l.product].filter(Boolean).join(' '))} · ${plural(l.levels.length, 'level')}${l.expiry ? ' · exp ' + esc(fmtDate(l.expiry, fmt)) : ''}</span><span class="radio"></span></button>`).join('')}
         <button class="choice ${!c.reuseLotId ? 'on' : ''}" data-reuse=""><span class="ci g">${I('plus', 'lg')}</span><b>A new control lot</b><span class="d">Enter brand, lot and expiry</span><span class="radio"></span></button></div></div>` : ''}
       ${!c.reuseLotId ? `<div class="card wzcard"><h3>${I('vial', 'sm')}Control material</h3>
@@ -140,7 +140,7 @@ export function render(main, params, ctx) {
       body = `<div class="note grey">${I('info')}<span>Copying targets from a previous lot is for a <b>new lot of a test you already have</b>. Open the test and choose <b>New control lot</b> – it is free on every plan.</span></div><div class="row" style="margin-top:12px"><button class="btn sec sm" data-sw="insert">${I('file', 'sm')}Use the bottle insert instead</button></div>`;
     }
     return `<h1 class="wz-q">Where do your target values come from?</h1>
-      <div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span><span class="chip neutral">${I('vial')}lot ${esc(lotNo())}</span>${whyLink('targets')}</div>
+      <div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span><span class="chip neutral">${I('vial')}lot ${esc(lotNo())}</span>${whyLink('targets', '')}</div>
       <div class="src" role="radiogroup" aria-label="Target source">${card('insert', 'file', '', 'Bottle insert', 'Type the mean and range printed on the insert. Checks start today.')}${card('learn', 'trend', 'v', 'Learn from my runs', 'Build your own targets from 20 runs.')}${card('copy', 'copy', 'g', 'Copy from previous lot', 'For a new lot of an existing test.')}</div>
       <div class="card srcbody" id="srcBody">${body}</div>`;
   }
@@ -171,7 +171,7 @@ export function render(main, params, ctx) {
     const nl = levels().length;
     const rec = nl >= 3 ? QC.THREE_LEVEL_RULES : QC.DEFAULT_RULES;
     const r = st.rules, sc = st.schedule;
-    return `<h1 class="wz-q">How strict should the checks be?</h1><div class="wz-ctx">${plural(nl, 'level')} · ${esc(st.tests.map(t => t.name).slice(0, 4).join(', '))}${st.tests.length > 4 ? '…' : ''} ${whyLink('rules')}</div>
+    return `<h1 class="wz-q">How strict should the checks be?</h1><div class="wz-ctx">${plural(nl, 'level')} · ${esc(st.tests.map(t => t.name).slice(0, 4).join(', '))}${st.tests.length > 4 ? '…' : ''} ${whyLink('rules', '')}</div>
       <div class="card wzcard"><h3>${I('shield', 'sm')}Recommended for ${nl >= 3 ? '3 levels' : nl === 1 ? '1 level' : '2 levels'}</h3>
         <ul class="rules-list">${rec.map(x => `<li>${chip(QC.RULES[x].kind === 'warning' ? 'warn' : 'stop', QC.RULES[x].label, 'sm')}<span>${esc(D.RULE_SENTENCES[x])}</span></li>`).join('')}</ul>
         <details class="adv" ${r.mode === 'custom' ? 'open' : ''}><summary>Customise the rules ${I('chev-d')}</summary><div>

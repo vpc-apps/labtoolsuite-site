@@ -36,6 +36,7 @@ export const MILESTONES = ['setup_done', 'first_qc', 'returned_next_day', 'first
 export const SERVER_TIME_FIELDS = ['signedServerAt'];
 const ORDER = '_o';                       // insertion order (Firestore returns documents by id; the app expects insertion order)
 const BATCH = 400;                         // below Firestore's 500 writes per batch
+const DELETE_PARALLEL = 4;                  // delete batches in flight at once (lab deletion)
 
 const clone = o => (o == null ? o : JSON.parse(JSON.stringify(o)));
 const monthOf = c => String(c.runDate || '').slice(0, 7);
@@ -539,17 +540,24 @@ export class FirestoreStore {
       if (lab.exists()) {
         if (!lab.data().deletionRequestedAt) await fs.updateDoc(this._lab(), { deletionRequestedAt: fs.serverTimestamp() });
         const cols = ['checks', ...COLLECTIONS, 'auditLog', 'meta', 'usage', 'joinCodes'];
+        // speed (owner feedback 12-18: ~30 s): the collections are read at the same time, and the delete batches
+        // (≤ 400 writes each) run a few at a time instead of one after the other. Order for the rules is unchanged:
+        // marker first, every sub-collection batch finished, then the last batch below.
+        const snaps = await Promise.all(cols.map(c => getS(this._col(c))));
         const refs = [];
-        for (const c of cols) {
-          const s = await getS(this._col(c));
-          for (const d of s.docs) { refs.push(d.ref); if (c === 'joinCodes' && !d.data().revoked) refs.push(fs.doc(this.db, 'joinCodes', d.id)); }
-        }
+        cols.forEach((c, k) => { for (const d of snaps[k].docs) { refs.push(d.ref); if (c === 'joinCodes' && !d.data().revoked) refs.push(fs.doc(this.db, 'joinCodes', d.id)); } });
         let done = 0; p(0, refs.length + 2);
-        for (let i = 0; i < refs.length; i += BATCH) {
-          const b = fs.writeBatch(this.db);
-          for (const r of refs.slice(i, i + BATCH)) b.delete(r);
-          await b.commit(); done += Math.min(BATCH, refs.length - i); p(done, refs.length + 2);
-        }
+        const chunks = [];
+        for (let i = 0; i < refs.length; i += BATCH) chunks.push(refs.slice(i, i + BATCH));
+        let next = 0;
+        const worker = async () => {
+          while (next < chunks.length) {
+            const part = chunks[next++], b = fs.writeBatch(this.db);
+            for (const r of part) b.delete(r);
+            await b.commit(); done += part.length; p(done, refs.length + 2);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(DELETE_PARALLEL, chunks.length) }, worker));
         // my membership and the lab document together (rules: !existsAfter), so a stopped deletion can always resume
         const last = fs.writeBatch(this.db);
         last.delete(this._sub('members', this.uid)); last.delete(this._lab());

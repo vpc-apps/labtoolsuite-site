@@ -462,7 +462,7 @@ export const R = {
     if (!this.cloud || this.sandbox) return '';
     if (!this.isOwner()) return 'Only the person who owns the lab can delete it.';
     const o = this.otherMembers();
-    return o.length ? (o.length === 1 ? '1 other person uses' : o.length + ' other people use') + ' this lab (' + o.map(x => x.name || x.email || '').filter(Boolean).join(', ') + '). Hand the lab over to another admin in Settings → Staff & roles, or remove them there first.' : '';
+    return o.length ? (o.length === 1 ? '1 other person uses' : o.length + ' other people use') + ' this lab (' + o.map(x => x.name || x.email || '').filter(Boolean).join(', ') + '). Hand the lab over to another admin in Settings → People, or remove them there first.' : '';
   },
   /** Delete this lab and everything in it; the account stays (FIX_BATCH #13). */
   async deleteThisLab(onProgress) {

@@ -87,35 +87,46 @@ export async function deleteAccountFlow(downloadBackup) {
       if (!typed) el.querySelector('#delType').classList.add('bad');
       return typed && pw;
     },
-    collect: el => ({ pw: pwUser ? el.querySelector('#delPw').value : '' }),
+    // everything runs inside the dialog: busy state, cannot be closed, errors shown here (owner feedback 12-18)
+    busyLabel: owner ? 'Deleting…' : 'Leaving…', stayOpen: true,
+    busyText: (owner ? 'Deleting… ' : 'Leaving the lab… ') + 'this can take up to a minute. Please keep this page open.',
+    run: async (el, st) => {
+      if (!navigator.onLine) throw plainErr('Deleting needs an internet connection. Connect and try again.');
+      const { A } = R.fb, user = R.fb.auth.currentUser;
+      // confirm identity first, so we never delete the data and then fail to delete the account
+      st.text('Checking it is you…');
+      try {
+        if (pwUser) await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, el.querySelector('#delPw').value));
+        else await A.reauthenticateWithPopup(user, new A.GoogleAuthProvider());
+      } catch (e) {
+        if (quietAuthError(e)) throw plainErr('');
+        throw plainErr(e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' ? 'That password is not right. Nothing was deleted.' : authMessage(e) + ' Nothing was deleted.');
+      }
+      st.text((owner ? 'Deleting… ' : 'Leaving the lab… ') + 'this can take up to a minute. Please keep this page open.');
+      try {
+        R.signingOut = true;
+        if (owner) await R.home.deleteLab((d, t) => st.set(d, t));
+        else {
+          try { await R._audit('leave', 'member', R.home.uid, null, null, 'Left the lab and deleted their account: ' + (R.memberName() || R.user.email || '')); } catch (e) { /* the leave itself matters more */ }
+          await R.home.leaveLab();
+        }
+        st.text('Deleting your account…'); st.set(0, 0);
+        await A.deleteUser(user);
+        await clearLocalCache();
+        device.set('importDismissed', []);
+      } catch (e) {
+        R.signingOut = false;
+        throw plainErr(e.code === 'others' ? e.message : 'Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.');
+      }
+      st.text('Done. Opening the log-in page…');
+      return 'ok';
+    },
+    runError: e => e.message,
   });
-  if (!v || v === 'cancel') return;
-  if (!navigator.onLine) { toast('Deleting needs an internet connection. Connect and try again.', 'err', 6000); return; }
-  const { A } = R.fb, user = R.fb.auth.currentUser;
-  // confirm identity first, so we never delete the data and then fail to delete the account
-  try {
-    if (pwUser) await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, v.pw));
-    else await A.reauthenticateWithPopup(user, new A.GoogleAuthProvider());
-  } catch (e) { if (!quietAuthError(e)) toast(e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' ? 'That password is not right. Nothing was deleted.' : authMessage(e) + ' Nothing was deleted.', 'err', 7000); return; }
-  const prog = progressBox(owner ? 'Deleting your lab…' : 'Leaving the lab…', 'Please keep this page open.');
-  try {
-    R.signingOut = true;
-    if (owner) await R.home.deleteLab((d, t) => prog.set(d, t));
-    else {
-      try { await R._audit('leave', 'member', R.home.uid, null, null, 'Left the lab and deleted their account: ' + (R.memberName() || R.user.email || '')); } catch (e) { /* the leave itself matters more */ }
-      await R.home.leaveLab();
-    }
-    prog.text('Deleting your account…');
-    await A.deleteUser(user);
-    await clearLocalCache();
-    device.set('importDismissed', []);
-    location.replace('/login/?deleted=1');
-  } catch (e) {
-    R.signingOut = false;
-    prog.close();
-    toast(e.code === 'others' ? e.message : 'Could not finish deleting (' + (e.code || e.message) + '). Please try again; it continues where it stopped.', 'err', 8000);
-  }
+  if (v !== 'ok') return;
+  location.replace('/login/?deleted=1');
 }
+const plainErr = m => Object.assign(new Error(m), { plain: true });
 
 /* ---------- progress box (cannot be dismissed while working) ---------- */
 export function progressBox(title, sub) {
