@@ -132,7 +132,7 @@ export function assessorHtml(month) {
   h += `<section class="ap-sec"><h2 class="ap-h2">${n0 + 1}. Amendments after sign-off</h2>`;
   if (!rv || !(rv.signedAt || (rv.periods || []).length)) h += `<p class="ap-small">The month has not been signed, so there are no amendments.</p>`;
   else if (!amends.length) h += `<p class="ap-small">No changes were made to ${esc(monthName(month))} after it was signed.</p>`;
-  else h += `<p class="ap-small">Changes made after the month was signed. They were accepted and are shown here as “Amended after sign-off”.</p><table class="ap-t"><tr><th style="width:16%">When</th><th style="width:9%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${amends.map(a => `<tr><td>${esc(fmtDate(dayOf(a.at), fmt))} ${esc(timeOf(a.at))}</td><td>${esc(a.by || '–')}</td><td>Amended after sign-off: ${esc(a.summary)}</td><td>${a.recorded ? esc(a.reason) : '<i>No reason recorded – entered on a device that had not synced the sign-off</i>'}</td></tr>`).join('')}</table>`;
+  else h += `<p class="ap-small">Changes made after the month was signed. They were accepted and are shown here as “Amended after sign-off”.</p><table class="ap-t"><tr><th style="width:16%">When</th><th style="width:9%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${amends.map(a => `<tr><td>${esc(fmtDate(dayOf(a.at), fmt))} ${esc(timeOf(a.at))}</td><td>${esc(a.by || '–')}</td><td>Amended after sign-off: ${esc(a.summary)}</td><td>${a.recorded ? esc(a.reason) : '<i>' + esc(RV.amendNote(a, fmt)) + '</i>'}</td></tr>`).join('')}</table>`;
   h += `</section>`;
   // ---------- formulas ----------
   h += `<section class="ap-keep ap-tail"><h2 class="ap-h2">${n0 + 2}. Formulas and notes</h2><table class="ap-kv ap-formulas">

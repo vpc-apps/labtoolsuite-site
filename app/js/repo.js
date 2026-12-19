@@ -5,6 +5,7 @@ import * as D from './domain.js';
 import * as RV from './review.js';
 import * as P from './plans.js';
 import { uid, localDate, localTime, nowStamp, deepClone, fmtDate, labTimeZone, initialsOf } from './util.js';
+import { diffPaths, stable } from './firestore_store.js';
 
 const MODE_KEY = 'labqc_mode';
 
@@ -16,6 +17,7 @@ export const R = {
   sampleOnly: false, // opened with /app/?sample=1 (no account)
   user: null,        // signed-in user { uid, email, emailVerified, providers }
   evCache: {},
+  _gen: 0,           // counts changes made in memory (see reload)
   listeners: new Set(),
 
   /** Local modes (P1): the lab on this computer, or the sample lab. */
@@ -34,6 +36,7 @@ export const R = {
     this.home = store;
     this._attach(store);
     await this.reload();
+    this._markTestsWithResults();   // older labs: lock the unit of every test that already has results (Stage A #16)
     return this;
   },
   get cloud() { return !!(this.home && this.home.cloud); },
@@ -48,12 +51,20 @@ export const R = {
   },
   wantsSandbox() { try { return sessionStorage.getItem(MODE_KEY) === 'sandbox'; } catch (e) { return false; } },
   async reload() {
-    const db = D.blankDb();
-    db.lab = await this.store.getLab();
-    db.meta = Object.assign(db.meta, await this.store.getMeta());
-    for (const c of COLLECTIONS) db[c] = await this.store.list(c);
-    db.checks = await this.store.list('checks');
-    db.auditLog = await this.store.list('auditLog');
+    // a save made while this reload was reading the store would be missing from the new copy (the screen would then
+    // show a result that the evaluation does not know): read again until no save happened in between
+    let db;
+    for (let i = 0; i < 4; i++) {
+      const gen = this._gen;
+      db = D.blankDb();
+      db.lab = await this.store.getLab();
+      db.meta = Object.assign(db.meta, await this.store.getMeta());
+      for (const c of COLLECTIONS) db[c] = await this.store.list(c);
+      db.checks = await this.store.list('checks');
+      db.auditLog = await this.store.list('auditLog');
+      db.checkDocs = this.store.checkDocMeta ? this.store.checkDocMeta() : [];   // server times per QC month document (Stage A #12)
+      if (gen === this._gen) break;
+    }
     this.db = db; this.evCache = {};
     labTimeZone.set(db.lab && db.lab.timeZone);   // today and stored moments are shown in the lab's own zone (FIX_BATCH #7)
   },
@@ -109,7 +120,11 @@ export const R = {
     return P.seatStates(this.home.members, this.planInfo(), this.home.ownerUid)[this.home.uid] || 'active';
   },
   readOnly() { return this.seat() === 'readonly'; },
-  _guard() { if (this.readOnly()) { const e = new Error('Your login is read-only: this lab\'s plan has fewer staff logins than members. Ask your lab admin.'); e.code = 'read-only'; throw e; } },
+  /** My login was removed from the cloud lab while it was open (Stage A #14): nothing can be saved any more. */
+  get removed() { return !!(this.cloud && !this.sandbox && this.home && this.home.removed); },
+  _guard() {
+    if (this.removed) { const e = new Error('You were removed from this lab, so this was not saved. Download what was not sent and give it to your lab admin.'); e.code = 'removed'; throw e; }
+    if (this.readOnly()) { const e = new Error('Your login is read-only: this lab\'s plan has fewer staff logins than members. Ask your lab admin.'); e.code = 'read-only'; throw e; } },
   /** Role of the signed-in user in the cloud lab ('admin' | 'supervisor' | 'technician'); on this computer everyone manages. */
   role() { return this.cloud && !this.sandbox ? ((this.home && this.home.role) || null) : 'admin'; },
   canManage() { return ['admin', 'supervisor'].includes(this.role()); },
@@ -132,17 +147,23 @@ export const R = {
   },
   setOperator(i) { device.set(this._opKey(), i); },
   by() { return this.operator() || ''; },
+  /** Stage A #17: a QC run date after the lab's today is refused in every entry path (grid, drawer, repeat, correction, import). */
+  _noFuture(runDate) {
+    if (runDate && String(runDate).slice(0, 10) > this.today()) { const e = new Error('Run date cannot be in the future (' + fmtDate(String(runDate).slice(0, 10), this.fmt()) + '). Today is ' + fmtDate(this.today(), this.fmt()) + '.'); e.code = 'future-date'; throw e; }
+  },
   /** QC records (results, fixes, repeats, not-run) always name the person: refuse when nobody is picked. */
   _needBy() { if (!this.by()) { const e = new Error('Pick who is entering first ("Entered by"), so the record shows who did it.'); e.code = 'no-operator'; throw e; } },
 
   /* ---------- write helpers ---------- */
   async _audit(action, entity, entityId, before, after, summary) {
+    this._gen++;
     const e = D.auditEntry(action, entity, entityId, before, after, this.by(), summary);
     await this.store.appendAudit(e);
     this.db.auditLog.push(e);
   },
   async _put(col, doc) {
     this._guard();
+    this._gen++;
     await this.store.put(col, doc);
     const arr = this.db[col]; const i = arr.findIndex(x => x.id === doc.id);
     if (i >= 0) arr[i] = deepClone(doc); else arr.push(deepClone(doc));
@@ -196,7 +217,7 @@ export const R = {
   async saveTest(t, quiet) {
     const b = this.test(t.id);
     // the unit is part of every stored result: once a test has results it cannot change (FIX_BATCH #3)
-    if (b && String(b.unit || '') !== String(t.unit || '') && D.testHasResults(this.db, t.id)) { const e = new Error('The unit of ' + b.name + ' cannot change because it already has results. Archive this test and add a new one with the new unit (the history is kept).'); e.code = 'unit-locked'; throw e; }
+    if (b && String(b.unit || '') !== String(t.unit || '') && (D.testHasResults(this.db, t.id) || b.hasResults)) { const e = new Error('The unit of ' + b.name + ' cannot change because it already has results. Archive this test and add a new one with the new unit (the history is kept).'); e.code = 'unit-locked'; throw e; }
     // Stage A #9: runs saved before rule sets were stored keep the rules of their time when the rule set changes
     if (b && !b.legacyRuleSpec && (String(b.ruleset || '') !== String(t.ruleset || '') || (b.rules || []).join() !== (t.rules || []).join())) {
       const lot = D.currentLot(this.db, b.id);
@@ -296,6 +317,7 @@ export const R = {
   /** opts.amendReason: the reason given when the run date is in a signed month (recorded as an amendment). */
   async saveCheck(c, quiet, opts) {
     this._guard();
+    this._noFuture(c.runDate);
     if (!c.operator) c.operator = this.operator();
     if (!c.operator) this._needBy();
     // "Check value – decimal slip?": impossible-looking values need a fix or an explicit "Value is correct" (FIX_BATCH #6)
@@ -310,7 +332,12 @@ export const R = {
     if (dup.exact) c.possibleDuplicateOf = dup.exact;
     await this._put('checks', c);
     const t0 = this.test(c.testId);
-    if (t0 && t0.createdDate && c.runDate < t0.createdDate) await this._put('tests', Object.assign({}, t0, { createdDate: c.runDate }));   // back-dated results extend the test's schedule start
+    if (t0) {
+      const patch = {};
+      if (t0.createdDate && c.runDate < t0.createdDate) patch.createdDate = c.runDate;   // back-dated results extend the test's schedule start
+      if (!t0.hasResults) patch.hasResults = true;   // from now on the unit is locked, also by the server (Stage A #16)
+      if (Object.keys(patch).length) await this._put('tests', Object.assign({}, t0, patch));
+    }
     await this._audit('create', 'check', c.id, null, c, 'QC entered: ' + (this.test(c.testId) || {}).name + ' ' + c.runDate + ' ' + (c.runTime || '') + ' → ' + c.verdictAtSave);
     if (c.valueConfirmed) await this._audit('confirm', 'check', c.id, null, { values: odd.map(o => ({ levelId: o.levelId, value: o.value, why: o.why })) }, 'Value confirmed as correct after the decimal-slip check: ' + (this.test(c.testId) || {}).name + ' ' + odd.map(o => o.value + ' (' + o.why + ')').join(', '));
     if (c.beforeLotStart) await this._audit('confirm', 'check', c.id, null, { lotStart: c.beforeLotStart }, 'Run date before the control lot was started (' + c.beforeLotStart + ') – confirmed: ' + (this.test(c.testId) || {}).name + ' ' + c.runDate);
@@ -354,6 +381,7 @@ export const R = {
   async editCheck(id, changes, reason) {
     this._needBy();
     const c = this.check(id);
+    if (changes.runDate) this._noFuture(changes.runDate);
     const n = D.editCheck(c, changes, reason, this.by());
     if (changes.runDate || changes.runTime) {
       n.shift = D.shiftFor(this.db.lab, n.runTime);
@@ -392,7 +420,7 @@ export const R = {
   },
   async undoNotRun(testId, date, fromDate) {
     for (const nr of this.db.notRun.filter(n => n.testId === testId && (fromDate ? n.date >= fromDate && n.date <= date : n.date === date))) {
-      await this.store.remove('notRun', nr.id); this.db.notRun = this.db.notRun.filter(x => x.id !== nr.id);
+      this._gen++; await this.store.remove('notRun', nr.id); this.db.notRun = this.db.notRun.filter(x => x.id !== nr.id);
       await this._audit('delete', 'notRun', nr.id, nr, null, 'Not-run undone');
       await this._amend([nr.date], { entity: 'notRun', entityId: nr.id, testId, action: 'delete', reason: '"Not run" undone', summary: (this.test(testId) || {}).name + ' ' + fmtDate(nr.date, this.fmt()) + ': "not run" undone' });
     }
@@ -406,7 +434,7 @@ export const R = {
   },
   async removeClosedDay(id, amendReason) {
     const d = D.byId(this.db.closedDays, id);
-    await this.store.remove('closedDays', id); this.db.closedDays = this.db.closedDays.filter(x => x.id !== id);
+    this._gen++; await this.store.remove('closedDays', id); this.db.closedDays = this.db.closedDays.filter(x => x.id !== id);
     await this._audit('delete', 'closedDay', id, d, null, 'Closed day removed');
     if (d) await this._amend([d.date], { entity: 'closedDay', entityId: id, action: 'delete', reason: amendReason, summary: fmtDate(d.date, this.fmt()) + ': lab closed day removed' });
     this.emit();
@@ -425,9 +453,19 @@ export const R = {
     this.emit();
     return f;
   },
-  async saveFix(f, summary) {
+  /**
+   * Save a fix record. base: the copy the screen started from (Stage A #13). Only the fields changed since base are
+   * applied on top of the current record, so a change someone else saved meanwhile is kept; when they changed the SAME
+   * field, nothing is saved and the error says so ("someone else changed this").
+   */
+  async saveFix(f, summary, base) {
     this._needBy();
     const before0 = this.fix(f.id);
+    if (before0 && before0.status === 'resolved') {
+      if (stable(D.normFix(deepClone(before0))) === stable(D.normFix(deepClone(f)))) return before0;
+      const e = new Error('This fix is already closed, so it cannot change any more. Record anything new on the next Stop or as a note on the test.'); e.code = 'fix-closed'; throw e;
+    }
+    if (base && before0) f = this._mergeOnto(D.normFix(deepClone(before0)), base, f, 'fix');
     if (f.status === 'resolved' && !(before0 && before0.status === 'resolved')) {
       // Stage A #5: a fix closes only with the full record; Stage A #8: the episode's later Stops close with it
       const miss = D.fixCloseProblems(this.db, f, this.ev(f.testId));
@@ -438,6 +476,33 @@ export const R = {
     }
     if (f.status === 'resolved' && !f.closedBy) f.closedBy = this.by();
     const b = this.fix(f.id); await this._put('fixes', f); await this._audit('update', 'fix', f.id, b, f, summary || 'Fix updated'); if (f.status === 'resolved') this.milestone('first_fix'); this.emit(); return f; },
+
+  /** Apply what changed from base to mine onto cur; refuse when someone else changed the same field (Stage A #13). */
+  _mergeOnto(cur, base, mine, what) {
+    const val = (o, p) => p.reduce((x, k) => (x == null ? undefined : x[k]), o);
+    const ch = diffPaths(deepClone(base), deepClone(mine));
+    const clash = ch.filter(c => !c.add && stable(val(cur, c.p)) !== stable(val(base, c.p)) && stable(val(cur, c.p)) !== stable(c.del ? undefined : c.v));
+    if (clash.length) {
+      const e = new Error('Someone else changed this ' + what + ' (' + [...new Set(clash.map(c => c.p[0]))].join(', ') + ') while you were working on it, so your change was not saved. The page now shows their change – check it and make yours again.');
+      e.code = 'conflict'; e.fields = clash.map(c => c.p.join('.')); throw e;
+    }
+    const out = deepClone(cur);
+    for (const c of ch) {
+      let o = out; for (let i = 0; i < c.p.length - 1; i++) { if (!o[c.p[i]] || typeof o[c.p[i]] !== 'object' || Array.isArray(o[c.p[i]])) o[c.p[i]] = {}; o = o[c.p[i]]; }
+      const k = c.p[c.p.length - 1];
+      if (c.del) delete o[k];
+      else if (c.add) { const have = Array.isArray(o[k]) ? o[k] : []; o[k] = have.concat(c.add.filter(x => !have.some(y => stable(y) === stable(x)))); }
+      else o[k] = deepClone(c.v);
+    }
+    return out;
+  },
+  /** Every test with results carries hasResults (the server then locks its unit). Older labs are marked once on opening. */
+  async _markTestsWithResults() {
+    if (!this.cloud || this.sandbox || this.removed) return;
+    try { if (this.readOnly()) return; } catch (e) { return; }
+    const ids = new Set(this.db.checks.map(c => c.testId));
+    for (const t of this.db.tests) if (ids.has(t.id) && !t.hasResults) { try { await this._put('tests', Object.assign({}, t, { hasResults: true })); } catch (e) { /* not allowed now: the next opening tries again */ } }
+  },
 
   /* ---------- monthly review, sign-off, lock ---------- */
   /** Autosave of the review in progress (no audit entry per keystroke; starting, signing and unlocking are audited). */
@@ -471,6 +536,7 @@ export const R = {
     const n = RV.signedReview(this.db, before, month, { at: nowStamp(), by, comment, overview: ov, tests: cards });
     n.updatedAt = n.signedAt;
     // cloud: wait until the server has accepted the signature before the audit entry and the success message
+    this._gen++;
     await this.store.put('reviews', n, this.cloud && !this.sandbox ? { serverTime: ['signedServerAt'], await: true } : undefined);
     const i = this.db.reviews.findIndex(x => x.id === n.id); if (i >= 0) this.db.reviews[i] = deepClone(n); else this.db.reviews.push(deepClone(n));
     this.evCache = {};
@@ -485,6 +551,7 @@ export const R = {
     if (!this.isAdmin()) throw new Error('Only an admin can unlock a signed month');
     const n = RV.unlockedReview(before, { at: nowStamp(), by: this.signerName() || this.by(), uid: this.cloud && this.user ? this.user.uid : '', reason });
     n.updatedAt = n.lastUnlock.at;
+    this._gen++;
     await this.store.put('reviews', n, { await: true });
     const i = this.db.reviews.findIndex(x => x.id === n.id); if (i >= 0) this.db.reviews[i] = deepClone(n); else this.db.reviews.push(deepClone(n));
     this.evCache = {};
@@ -532,7 +599,8 @@ export const R = {
       const plan = planMerge(this.db, data);
       await this.store.importAll(plan.data, { useLab: plan.useLab, onProgress });
     } else await this.store.importAll(data);
-    await this.reload(); await this._audit('restore', 'lab', (this.db.lab || {}).id, null, null, 'Backup restored'); this.emit();
+    await this.reload(); await this._audit('restore', 'lab', (this.db.lab || {}).id, null, null, 'Backup restored');
+    await this._markTestsWithResults(); this.emit();
   },
   /**
    * Cloud: bring data from this computer (P1 lab or beta data) into the account lab. One click, safe to repeat:
@@ -547,6 +615,7 @@ export const R = {
     await this.reload();
     const imports = Object.assign({}, this.flag('imports') || {}, { [src.fp]: { at: nowStamp(), kind: src.kind, tests: plan.counts.tests, checks: plan.counts.checks } });
     await this.setFlag('imports', imports);
+    await this._markTestsWithResults();
     await this._audit('import', 'lab', (this.db.lab || {}).id, null, null, (src.kind === 'v1' ? 'Beta data' : 'Data from this computer') + ' brought into the account: ' + plan.counts.tests + ' tests, ' + plan.counts.checks + ' QC checks' + (plan.renamed.length ? ' (renamed: ' + plan.renamed.join(', ') + ')' : ''));
     this.emit();
     return Object.assign({}, r, plan.counts, { renamed: plan.renamed });

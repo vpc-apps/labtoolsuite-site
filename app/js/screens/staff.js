@@ -117,7 +117,8 @@ function bindMembers(body, ctx) {
     if (roGuard()) return;
     const why = M.removeProblem(members(), owner, me, uid);
     if (why) { toast(why, 'err', 6000); return; }
-    if (!(await confirmBox(`Remove ${esc(m.name || m.email)} from the lab?`, 'They can no longer open this lab. Everything they entered stays, with their initials and the audit log.', 'Remove', true))) return;
+    // Stage A #14: results still on their device (typed offline) would not reach the lab after the removal
+    if (!(await confirmBox(`Remove ${esc(m.name || m.email)} from the lab?`, `They can no longer open this lab. Everything that reached the lab stays, with their initials and the audit log.<br><br><b>Before you remove them:</b> ${esc(m.name || m.email)} may have results on their phone or computer that have not reached the server yet (for example typed offline). Ask them to connect and open Lab QC first. If you remove them now, their app keeps those results as a file they can download and give to you.`, 'Remove', true))) return;
     try { await R.home.removeMember(uid); await R._audit('remove', 'member', uid, { role: m.role, email: m.email }, null, 'Staff login removed: ' + (m.name || m.email)); toast('Removed'); ctx.render(); }
     catch (e) { toast(e.message, 'err', 6000); }
   });

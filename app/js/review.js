@@ -7,7 +7,7 @@
    while the month was signed) are found from the record times and shown as "changed after sign-off, no reason". */
 import { QC } from './engine.js';
 import * as D from './domain.js';
-import { monthOf, monthDates, prevMonth, daysInMonth, addDays, fmtNum, fmtDate, dayOf } from './util.js';
+import { monthOf, monthDates, prevMonth, daysInMonth, addDays, fmtNum, fmtDate, dayOf, timeOf } from './util.js';
 
 export const REVIEW_FLAG_DEFAULTS = { cvUpPct: 30, meanShiftSd: 1, sdHigh: 1.5, sdLow: 0.5 };
 export const MIN_N_CV = 5;      // both months need this many accepted values before CVs are compared
@@ -326,7 +326,19 @@ export function signedPeriods(rv) {
   return out;
 }
 const during = (at, periods) => !!at && periods.some(p => at > p.from && (!p.to || at < p.to));
-
+/**
+ * The signed periods on the SERVER clock (Stage A #12): from the server time of the signature (signedServerAt) – for a
+ * review brought in from a backup, from the moment it was imported (importedAt) – until the unlock. Periods without a
+ * server time (signed on this computer, older imports) are left out: there is nothing to compare with.
+ */
+export function serverPeriods(rv) {
+  if (!rv) return [];
+  const out = [];
+  for (const p of rv.periods || []) if (p && typeof p.signedServerAt === 'string') out.push({ from: p.signedServerAt, to: p.unlockedAt || null });
+  const start = rv.imported ? rv.importedAt : rv.signedServerAt;
+  if (rv.status === 'signed' && typeof start === 'string') out.push({ from: start, to: null });
+  return out;
+}
 /**
  * Build the signed review record (pure). sig: { at, by: { name, initials, role, uid }, comment, overview, tests }.
  * Records the open items carried forward and whether the signer is the month's main operator.
@@ -352,6 +364,7 @@ export function unlockedReview(rv, u) {
   if (!String(u.reason || '').trim()) throw new Error('A reason is required to unlock a signed month');
   const n = JSON.parse(JSON.stringify(rv));
   const period = { signedAt: rv.signedAt, signedBy: rv.signedBy, comment: rv.comment || '', openItems: rv.openItems || [], signerIsMainOperator: !!rv.signerIsMainOperator, unlockedAt: u.at, unlockedBy: u.by, unlockReason: String(u.reason).trim() };
+  if (rv.signedServerAt && !rv.imported) period.signedServerAt = rv.signedServerAt;
   n.periods = (rv.periods || []).concat([period]);
   n.status = 'unlocked';
   n.lastUnlock = { at: u.at, by: u.by, uid: u.uid || '', reason: String(u.reason).trim() };
@@ -376,20 +389,45 @@ export function amendmentsFor(db, month, fmt) {
   const recs = (db.amendments || []).filter(a => a.month === month && typeof a.at === 'string').map(a => Object.assign({ recorded: true }, a));
   const known = new Set(recs.map(a => a.entityId).filter(Boolean));
   const found = [];
+  const srv = serverPeriods(rv);
   if (periods.length) {
     for (const c of db.checks) {
       if (monthOf(c.runDate) !== month && !(c.history || []).some(h => h.before && monthOf(h.before.runDate) === month)) continue;
       if (known.has(c.id)) continue;
       const t = D.byId(db.tests, c.testId) || { name: '?' };
-      const when = [c.enteredAt, c.editedAt, c.deleted && c.deleted.at].filter(Boolean).filter(at => during(at, periods)).sort()[0];
+      let when = [c.enteredAt, c.editedAt, c.deleted && c.deleted.at].filter(Boolean).filter(at => during(at, periods)).sort()[0];
+      let action = c.deleted && during(c.deleted.at, periods) ? 'delete' : c.editedAt && during(c.editedAt, periods) ? 'edit' : 'add';
+      let late = false;
+      if (!when && srv.length) {
+        // Stage A #12: typed before the sign-off on a device that was offline, but it reached the server after it
+        if (during(c.receivedAt, srv)) { when = c.receivedAt; action = 'add'; late = true; }
+        else if (during(c.savedAt, srv)) { when = c.savedAt; action = c.deleted ? 'delete' : 'edit'; late = true; }
+      }
       if (!when) continue;
-      const action = c.deleted && during(c.deleted.at, periods) ? 'delete' : c.editedAt && during(c.editedAt, periods) ? 'edit' : 'add';
-      found.push({ recorded: false, id: 'u_' + c.id, month, entity: 'check', entityId: c.id, action, reason: '', by: c.operator || '', at: when, testId: c.testId,
-        summary: `${t.name} ${fmt ? fmtDate(c.runDate, fmt) : c.runDate}${c.runTime ? ' ' + c.runTime : ''}: result ${action === 'add' ? 'added' : action === 'edit' ? 'changed' : 'deleted'}` });
+      found.push({ recorded: false, late, id: 'u_' + c.id, month, entity: 'check', entityId: c.id, action, reason: '', by: c.operator || '', at: when, testId: c.testId, typedAt: late ? (action === 'add' ? c.enteredAt : c.editedAt || (c.deleted && c.deleted.at) || '') : '',
+        summary: `${t.name} ${fmt ? fmtDate(c.runDate, fmt) : c.runDate}${c.runTime ? ' ' + c.runTime : ''}: result ${action === 'add' ? 'added' : action === 'edit' ? 'changed' : 'deleted'}${late ? ' (reached the server after the sign-off)' : ''}` });
+    }
+    // Stage A #16: a QC month document written after the sign-off with no record explaining it (not through the app)
+    for (const m of db.checkDocs || []) {
+      if (m.month !== month || !during(m.savedAt, srv)) continue;
+      const items = db.checks.filter(c => c.testId === m.testId && monthOf(c.runDate) === month);
+      if (items.some(c => c.savedAt === m.savedAt) || (m.lastMove && m.lastMove.at === m.savedAt)) continue;
+      const t = D.byId(db.tests, m.testId) || { name: '?' };
+      found.push({ recorded: false, unexplained: true, id: 'd_' + m.key + '_' + m.savedAt, month, entity: 'checks', entityId: null, action: 'edit', reason: '', by: '', at: m.savedAt, testId: m.testId,
+        summary: `${t.name}: QC records of ${month} were changed on the server after the sign-off, and no amendment explains it` });
     }
   }
   return recs.concat(found).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
+/** The "reason" column of an amended-after-sign-off row (shared by the review page, the report and the assessor pack). */
+export function amendNote(a, fmt) {
+  if (a.recorded) return 'Reason: ' + a.reason;
+  if (a.unexplained) return 'No amendment recorded – these records were changed outside the normal editing in Lab QC (check the audit log).';
+  if (a.late) return 'No reason recorded – ' + (a.typedAt ? 'typed ' + (fmt ? fmtDate(dayOf(a.typedAt), fmt) : dayOf(a.typedAt)) + ' ' + timeOf(a.typedAt) + ' ' : '') + 'on a device that was offline; it reached the server after the sign-off and was not part of what was signed.';
+  return 'No reason recorded – entered on a device that had not synced the sign-off';
+}
+/** How many results reached the server after the month was signed (typed offline before the signature – Stage A #12). */
+export function lateArrivals(db, month) { return amendmentsFor(db, month).filter(a => a.late && a.action === 'add').length; }
 
 /** Is a test reviewed? A flagged test needs the tick AND a note (Stage A #10); others: the tick or a note. */
 export function isReviewed(card, x) {

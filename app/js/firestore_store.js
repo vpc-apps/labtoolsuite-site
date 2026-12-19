@@ -25,7 +25,17 @@
      The last skipped snapshot is applied once the server has confirmed our writes, so a change another device made
      to the same document meanwhile (for example a second QC result in the same month) is never lost.
    * The Firebase SDK functions are passed in (`fs`), so the same class runs in the browser (gstatic ES modules)
-     and in Node tests (npm `firebase`). */
+     and in Node tests (npm `firebase`).
+   * Stage A round 2 (records you can trust with several people):
+     - every write to a QC month document carries the server time (`savedAt`, checked by the rules), and each record
+       keeps the server time it first arrived (`receivedAt`) and the login that first wrote it (`byUid`), so results
+       typed offline and synced after a sign-off are flagged on the review (#12);
+     - a record that already exists is updated FIELD BY FIELD (only what this device changed; appended history entries
+       with arrayUnion), so two people changing different parts of the same record at the same time both keep their
+       change (#13); the repo adds "someone else changed this" for the same field;
+     - QC writes (results, fixes, not-run, amendments) are kept in a local "outbox" until the server confirms them; what
+       the server refuses (for example after the person was removed from the lab) stays there for download (#14);
+     - the audit log is read and exported WITH the server time, the login (uid + e-mail) and its name (#15). */
 
 import { COLLECTIONS, NEVER_DELETED } from './store.js';
 
@@ -33,7 +43,20 @@ export const SERVER_FIELDS = ['plan', 'planStatus', 'planUntil', 'trialEndsAt', 
 const LAB_PRIVATE = ['ownerUid', 'deletionRequestedAt', 'updatedAt', ...SERVER_FIELDS];
 export const MILESTONES = ['setup_done', 'first_qc', 'returned_next_day', 'first_fix', 'first_report'];
 /** Fields set to the server time on write (FirestoreStore.put opts.serverTime). Our own echo of them is not a remote change. */
-export const SERVER_TIME_FIELDS = ['signedServerAt'];
+export const SERVER_TIME_FIELDS = ['signedServerAt', 'importedAt'];
+/** Fields of a QC record (check item) that the server side owns: never sent back, ignored when telling an echo from a change. */
+export const ITEM_SERVER_FIELDS = ['savedAt', 'receivedAt', 'byUid'];
+/** Arrays that only ever grow: a longer copy is written as arrayUnion, so two devices appending both keep their entry. */
+const APPEND_ONLY = ['history', 'repeatCheckIds', 'episodeCheckIds'];
+/** QC records kept in the outbox until the server confirms them (Stage A #14). */
+export const OUTBOX_COLS = ['checks', 'fixes', 'notRun', 'amendments'];
+const OUTBOX_PREFIX = 'labqc_outbox:';
+/** Audit entry types the rules accept (firestore.rules auditLog – keep the two lists the same). */
+export const AUDIT_ACTIONS = ['create', 'update', 'delete', 'edit', 'confirm', 'amend', 'retarget', 'crossover', 'import', 'restore',
+  'migrate', 'beta-note', 'join', 'leave', 'remove', 'role', 'owner', 'sign', 'unlock', 'profile', 'revoke'];
+export const AUDIT_ENTITIES = ['lab', 'machine', 'test', 'lot', 'target', 'check', 'closedDay', 'fix', 'joinCode', 'notRun', 'review', 'staff', 'member'];
+const AUDIT_KEYS = ['id', 'at', 'by', 'action', 'entity', 'entityId', 'summary', 'before', 'after'];
+const SESSION = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const ORDER = '_o';                       // insertion order (Firestore returns documents by id; the app expects insertion order)
 const BATCH = 400;                         // below Firestore's 500 writes per batch
 const DELETE_PARALLEL = 4;                  // delete batches in flight at once (lab deletion)
@@ -64,6 +87,32 @@ export function stable(v) {
   return JSON.stringify(v === undefined ? null : v);
 }
 const noServerTime = r => { if (!r || typeof r !== 'object') return r; const o = Object.assign({}, r); for (const f of SERVER_TIME_FIELDS) delete o[f]; return o; };
+const noItemServer = r => { if (!r || typeof r !== 'object') return r; const o = Object.assign({}, r); for (const f of ITEM_SERVER_FIELDS) delete o[f]; return o; };
+/** A month document without the server-owned parts (for telling our own echo from a real change elsewhere). */
+const checkDocContent = d => (d ? { testId: d.testId, month: d.month, items: Object.fromEntries(Object.entries(d.items || {}).map(([k, v]) => [k, noItemServer(v)])) } : d);
+const isPlain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/**
+ * The fields that differ between two (encoded) records, as paths: { p: [..], v } to set, { p, del: true } to remove,
+ * { p, add: [...] } for entries appended to an append-only array. Nested maps are compared key by key; other arrays whole.
+ */
+export function diffPaths(a, b, path = [], out = []) {
+  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  for (const k of keys) {
+    const p = path.concat([k]), x = a ? a[k] : undefined, y = b ? b[k] : undefined;
+    if (y === undefined) { if (x !== undefined) out.push({ p, del: true }); continue; }
+    if (isPlain(x) && isPlain(y) && Object.keys(y).length) { diffPaths(x, y, p, out); continue; }
+    if (stable(x) === stable(y)) continue;
+    if (Array.isArray(x) && Array.isArray(y) && APPEND_ONLY.includes(k) && y.length > x.length && stable(y.slice(0, x.length)) === stable(x)) { out.push({ p, add: y.slice(x.length) }); continue; }
+    out.push({ p, v: y });
+  }
+  return out;
+}
+function memoryKV() { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; }
+const defaultKV = () => (typeof localStorage !== 'undefined' ? localStorage : (globalThis.__labqcKV || (globalThis.__labqcKV = memoryKV())));
+/** QC records of a lab that never reached the server (outbox), for the "download what was not sent" button. */
+export function unsentRecords(uid, labId, kv) {
+  try { const o = JSON.parse((kv || defaultKV()).getItem(OUTBOX_PREFIX + uid + ':' + labId) || '{}'); return Object.values(o || {}); } catch (e) { return []; }
+}
 const strip = r => { if (!r) return r; const o = clone(r); delete o[ORDER]; return o; };
 const byOrder = (a, b) => ((a[ORDER] || 0) - (b[ORDER] || 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -87,6 +136,10 @@ export class FirestoreStore {
     this._own = new Map();   // 'col/docId' → number of our writes to it not yet confirmed by the server
     this._skipped = new Map(); // 'col/docId' → the last snapshot skipped as our own echo (applied after confirmation)
     this.waitMs = o.waitMs || 8000;
+    this.email = o.email || this.member.email || '';   // the login's e-mail: stamped on every audit entry (the rules compare it with the token)
+    this.kv = o.kv || defaultKV();
+    this.removed = false;      // my membership was removed while the lab was open (Stage A #14)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', () => this._obFlush());
     this._reset();
   }
   _reset() {
@@ -104,6 +157,7 @@ export class FirestoreStore {
     if (this.labId) await this._listen();
     else this.ready = true;
     this._trackPendingFromLastSession();
+    this._reconcileOutbox();
     return this;
   }
   /** Writes queued in an earlier session (closed while offline) are re-sent by the SDK; count them as pending until done. */
@@ -131,6 +185,8 @@ export class FirestoreStore {
       const hard = setTimeout(() => { if (!done) { done = true; const e = new Error('Opening the lab timed out'); e.code = 'open-timeout'; reject(e); } }, this.waitMs * 3);
       for (const t of targets) {
         const onErr = err => {
+          // after the lab was open: losing access means my login was removed from the lab (Stage A #14)
+          if (done && err && err.code === 'permission-denied') this._markRemoved();
           this._emitError(err, 'listen ' + t.key);
           if (!done) { done = true; clearTimeout(timer); clearTimeout(hard); reject(err); }
         };
@@ -177,13 +233,19 @@ export class FirestoreStore {
       if (key === 'checks') {
         if (ch.type === 'removed') { if (this.c.checks[id]) { delete this.c.checks[id]; ext = true; } continue; }
         const d = dec(ch.doc.data());
-        const doc = { testId: d.testId, month: d.month, items: d.items || {} };
-        if (stable(doc) !== stable(this.c.checks[id])) { this.c.checks[id] = doc; ext = true; }
+        const doc = { testId: d.testId, month: d.month, items: d.items || {}, savedAt: d.savedAt || null, lastMove: d.lastMove || null };
+        // server times (savedAt, receivedAt) arriving for our own write are not a change from elsewhere
+        if (stable(checkDocContent(doc)) !== stable(checkDocContent(this.c.checks[id]))) ext = true;
+        this.c.checks[id] = doc;
         continue;
       }
       const map = key === 'members' ? null : this.c.cols[key];
       if (key === 'members') {   // role changes, people joining or leaving: re-render (staff list, what my role allows)
-        if (ch.type === 'removed') { if (this.c.members[id]) { delete this.c.members[id]; ext = true; } continue; }
+        if (ch.type === 'removed') {
+          if (this.c.members[id]) { delete this.c.members[id]; ext = true; }
+          if (id === this.uid && this.ready) this._markRemoved();
+          continue;
+        }
         const v = dec(ch.doc.data());
         if (stable(v) !== stable(this.c.members[id])) { this.c.members[id] = v; ext = true; }
         continue;
@@ -231,6 +293,67 @@ export class FirestoreStore {
     p.then(() => done(false), () => done(true));
     return p;
   }
+  /** My login was removed from the lab while it was open: tell the app at once (it replaces the screen). */
+  _markRemoved() {
+    if (this.removed) return;
+    this.removed = true;
+    const e = new Error('You were removed from this lab'); e.code = 'removed';
+    this._emitError(e, 'membership');
+  }
+
+  /* ---------- outbox: QC writes kept on this device until the server confirms them (Stage A #14) ---------- */
+  _obKey() { return OUTBOX_PREFIX + this.uid + ':' + this.labId; }
+  // kept in memory and written to the device storage shortly after a change (a CSV import of thousands of results
+  // would otherwise rewrite the whole outbox for every result)
+  _obRead() {
+    if (this._ob && this._obFor === this._obKey()) return this._ob;
+    let o = {}; try { o = JSON.parse(this.kv.getItem(this._obKey()) || '{}') || {}; } catch (e) { o = {}; }
+    this._ob = o; this._obFor = this._obKey(); return o;
+  }
+  _obWrite(o) {
+    this._ob = o; this._obFor = this._obKey();
+    if (this._obT) return;
+    this._obT = setTimeout(() => { this._obT = null; this._obFlush(); }, 250);
+  }
+  _obFlush() {
+    if (!this._ob || this._obFor !== this._obKey()) return;
+    try { if (Object.keys(this._ob).length) this.kv.setItem(this._obFor, JSON.stringify(this._ob)); else this.kv.removeItem(this._obFor); } catch (e) { /* storage full: nothing more we can do */ }
+  }
+  _obAdd(col, docs, p) {
+    if (!OUTBOX_COLS.includes(col) || !this.labId) return;
+    const o = this._obRead(), tok = SESSION + ':' + (++seq);
+    for (const d of docs) o[col + '/' + d.id] = { col, id: d.id, doc: strip(d), at: new Date().toISOString(), state: 'pending', tok, session: SESSION };
+    this._obWrite(o);
+    p.then(() => {
+      const n = this._obRead();
+      for (const d of docs) { const e = n[col + '/' + d.id]; if (e && e.tok === tok) delete n[col + '/' + d.id]; }
+      this._obWrite(n);
+    }, err => {
+      const n = this._obRead();
+      for (const d of docs) { const e = n[col + '/' + d.id]; if (e && e.tok === tok) Object.assign(e, { state: 'rejected', code: (err && err.code) || 'error' }); }
+      this._obWrite(n); this._emitSync();
+    });
+  }
+  /** Records the server did not accept (state 'rejected'), or every record not yet confirmed (all: true). */
+  unsent(opts) { return Object.values(this._obRead()).filter(e => (opts && opts.all) || e.state === 'rejected'); }
+  clearUnsent() { this._obWrite({}); this._emitSync(); }
+  /** Entries left from an earlier session: once every queued write was answered, keep only what is not on the server. */
+  _reconcileOutbox() {
+    if (!this.labId || !this.fs.waitForPendingWrites) return;
+    const old = Object.values(this._obRead()).filter(e => e.session !== SESSION && e.state === 'pending');
+    if (!old.length) return;
+    // once every queued write was answered (a refused one is rolled back in the cached copy a moment later)
+    this.fs.waitForPendingWrites(this.db).then(() => new Promise(r => setTimeout(r, 1500))).then(() => {
+      const n = this._obRead();
+      for (const e of old) {
+        const k = e.col + '/' + e.id, cur = n[k]; if (!cur || cur.tok !== e.tok) continue;
+        const onServer = e.col === 'checks' ? this._allChecks().some(c => c.id === e.id) : this.c.cols[e.col] && this.c.cols[e.col].has(e.id);
+        if (onServer) delete n[k]; else Object.assign(cur, { state: 'rejected', code: 'not-on-server' });
+      }
+      this._obWrite(n); this._emitSync();
+    }, () => {});
+  }
+
   _isOwnEcho(key, snapDoc) { return !!(snapDoc && snapDoc.metadata && snapDoc.metadata.hasPendingWrites && this._own.get(key) > 0); }
   /** Resolves when every write so far has reached the server (never resolves while offline). */
   whenSynced() { return this.fs.waitForPendingWrites(this.db); }
@@ -301,7 +424,10 @@ export class FirestoreStore {
     if (col === 'auditLog') throw new Error('The audit log is insert-only: use appendAudit');
     const b = this.fs.writeBatch(this.db);
     const keys = this._stage(b, col, doc, opts);
-    const p = this._track(this._mine(keys, b.commit()), 'save ' + col);
+    if (!keys.length) return clone(doc);   // nothing changed: nothing to send
+    const commit = b.commit();
+    this._obAdd(col, [doc], commit);
+    const p = this._track(this._mine(keys, commit), 'save ' + col);
     // opts.await: wait for the server (signing, unlocking) – throws when the rules reject the write
     if (opts && opts.await && !(await p)) { const e = new Error('The server did not accept this change'); e.code = 'rejected'; throw e; }
     return clone(doc);
@@ -309,43 +435,95 @@ export class FirestoreStore {
   async putMany(col, docs) {
     for (let i = 0; i < docs.length; i += BATCH) {
       const b = this.fs.writeBatch(this.db);
-      const keys = [];
-      for (const d of docs.slice(i, i + BATCH)) keys.push(...this._stage(b, col, d));
-      this._track(this._mine(keys, b.commit()), 'save ' + col);
+      const keys = [], part = docs.slice(i, i + BATCH);
+      for (const d of part) keys.push(...this._stage(b, col, d));
+      if (!keys.length) continue;
+      const commit = b.commit();
+      this._obAdd(col, part, commit);
+      this._track(this._mine(keys, commit), 'save ' + col);
     }
   }
-  /** Stage one record in a batch and in the in-memory copy. */
+  /**
+   * Stage one record in a batch and in the in-memory copy. A record that already exists is written field by field
+   * (only what changed since our copy – Stage A #13); a new record is written whole.
+   * @returns {string[]} the documents written (empty when nothing changed)
+   */
   _stage(b, col, doc, opts) {
-    const fs = this.fs;
+    const fs = this.fs, sts = fs.serverTimestamp();
     if (col === 'checks') {
-      const k = checkKey(doc);
+      const k = checkKey(doc), id = doc.id;
       let prevKey = null, prev = null;
-      for (const [key, d] of Object.entries(this.c.checks)) if (d.items[doc.id]) { prevKey = key; prev = d.items[doc.id]; }
-      const rec = Object.assign(clone(doc), { [ORDER]: (prev && prev[ORDER]) || nextOrder() });
-      if (prevKey && prevKey !== k) {   // the run date moved to another month: move the record
-        delete this.c.checks[prevKey].items[doc.id];
-        b.update(this._sub('checks', prevKey), new fs.FieldPath('items', doc.id), fs.deleteField());
+      for (const [key, d] of Object.entries(this.c.checks)) if (d.items[id]) { prevKey = key; prev = d.items[id]; }
+      const rec = Object.assign(noItemServer(clone(doc)), { [ORDER]: (prev && prev[ORDER]) || nextOrder() });
+      // the server-owned parts stay as the server has them (in our copy too)
+      const mem = Object.assign({}, rec);
+      for (const f of ITEM_SERVER_FIELDS) if (prev && prev[f] != null) mem[f] = prev[f];
+      if (!prev) mem.byUid = this.uid;
+      const d = this.c.checks[k] || (this.c.checks[k] = { testId: doc.testId, month: monthOf(doc), items: {}, savedAt: null, lastMove: null });
+      const ref = this._sub('checks', k);
+      if (prev && prevKey === k) {
+        const changes = diffPaths(enc(noItemServer(prev)), enc(rec), ['items', id]);
+        if (!changes.length) return [];
+        d.items[id] = mem;
+        // update() (not set + mergeFields): an arrayUnion listed in mergeFields would first clear the array on the server
+        b.update(ref, 'savedAt', sts, new fs.FieldPath('items', id, 'savedAt'), sts, ...this._pairs(changes));
+        return ['checks/' + k];
       }
-      const d = this.c.checks[k] || (this.c.checks[k] = { testId: doc.testId, month: monthOf(doc), items: {} });
-      d.items[doc.id] = rec;
-      b.set(this._sub('checks', k), { testId: doc.testId, month: monthOf(doc), items: { [doc.id]: enc(rec) } },
-        { mergeFields: ['testId', 'month', new fs.FieldPath('items', doc.id)] });
+      // new record (or moved to another month): written whole, with the server times and the login that first wrote it
+      const item = Object.assign(enc(rec), { savedAt: sts, receivedAt: (prev && prev.receivedAt) || sts });
+      if (!prev) item.byUid = this.uid; else if (prev.byUid) item.byUid = prev.byUid;
+      if (prevKey && prevKey !== k) {   // the run date moved to another month: the rules check that it lands in its new month
+        delete this.c.checks[prevKey].items[id];
+        b.update(this._sub('checks', prevKey), new fs.FieldPath('items', id), fs.deleteField(), 'savedAt', sts, 'lastMove', { id, to: k, at: sts });
+      }
+      d.items[id] = mem;
+      b.set(ref, { testId: doc.testId, month: monthOf(doc), savedAt: sts, items: { [id]: item } },
+        { mergeFields: ['testId', 'month', 'savedAt', new fs.FieldPath('items', id)] });
       return prevKey && prevKey !== k ? ['checks/' + k, 'checks/' + prevKey] : ['checks/' + k];
     }
     this._colOk(col);
     const prev = this.c.cols[col].get(doc.id);
     const rec = Object.assign(clone(doc), { [ORDER]: (prev && prev[ORDER]) || nextOrder() });
-    const data = enc(rec);
     const st = (opts && opts.serverTime) || [];
-    for (const f of st) { data[f] = fs.serverTimestamp(); rec[f] = new Date().toISOString(); }
     // a server time already on the record is never written back (our copy is a rounded ISO string, which the rules
-    // would see as a change): leave it untouched on the server and replace only the fields we send
-    const keep = SERVER_TIME_FIELDS.filter(f => (f in data || (prev && prev[f] != null)) && !st.includes(f));
-    for (const f of keep) { delete data[f]; if (rec[f] == null && prev && prev[f] != null) rec[f] = prev[f]; }
+    // would see as a change): it stays as the server has it
+    for (const f of SERVER_TIME_FIELDS) { delete rec[f]; if (prev && prev[f] != null && !st.includes(f)) rec[f] = prev[f]; }
+    for (const f of st) rec[f] = new Date().toISOString();
+    const ref = this._sub(col, doc.id);
+    if (prev) {
+      const changes = diffPaths(enc(noServerTime(prev)), enc(noServerTime(rec)));
+      if (!changes.length && !st.length) return [];
+      const args = this._pairs(changes);
+      for (const f of st) args.push(f, sts);
+      this.c.cols[col].set(doc.id, rec);
+      b.update(ref, ...args);
+      return [col + '/' + doc.id];
+    }
+    const data = enc(noServerTime(rec));
+    for (const f of st) data[f] = sts;
     this.c.cols[col].set(doc.id, rec);
-    if (keep.length) b.set(this._sub(col, doc.id), data, { mergeFields: Object.keys(data) });
-    else b.set(this._sub(col, doc.id), data);
+    b.set(ref, data);
     return [col + '/' + doc.id];
+  }
+  /** New QC records of one test-month document in one write (import / restore). */
+  _stageNewChecks(b, k, list) {
+    const fs = this.fs, sts = fs.serverTimestamp(), first = list[0];
+    const d = this.c.checks[k] || (this.c.checks[k] = { testId: first.testId, month: monthOf(first), items: {}, savedAt: null, lastMove: null });
+    const items = {}, fields = ['testId', 'month', 'savedAt'];
+    for (const c of list) {
+      const rec = Object.assign(noItemServer(clone(c)), { [ORDER]: nextOrder() });
+      d.items[c.id] = Object.assign({}, rec, { byUid: this.uid });
+      items[c.id] = Object.assign(enc(rec), { savedAt: sts, receivedAt: sts, byUid: this.uid });
+      fields.push(new fs.FieldPath('items', c.id));
+    }
+    b.set(this._sub('checks', k), { testId: first.testId, month: monthOf(first), savedAt: sts, items }, { mergeFields: fields });
+    return ['checks/' + k];
+  }
+  /** Field changes as update() arguments: FieldPath, value, FieldPath, value, … */
+  _pairs(changes) {
+    const fs = this.fs, out = [];
+    for (const c of changes) out.push(new fs.FieldPath(...c.p), c.del ? fs.deleteField() : c.add ? fs.arrayUnion(...c.add) : c.v);
+    return out;
   }
   /** Hard delete only for settings-type records; QC checks, fixes, targets and the audit log are never removed. */
   async remove(col, id) {
@@ -360,13 +538,30 @@ export class FirestoreStore {
     this.c.audit.push(clone(entry));
     this._track(this.fs.setDoc(this._sub('auditLog', entry.id), this._auditDoc(entry)), 'audit log');
   }
-  _auditDoc(entry) { return Object.assign(enc(clone(entry)), { uid: this.uid, serverAt: this.fs.serverTimestamp() }); }
+  /** The stored entry: what the app wrote + the login (uid, token e-mail, its name now) and the server time (Stage A #15). */
+  _auditDoc(entry) {
+    const e = enc(clone(entry)); for (const f of ['uid', 'serverAt', 'email', 'login']) delete e[f];
+    const m = this.c.members[this.uid] || {};
+    return Object.assign(e, { uid: this.uid, serverAt: this.fs.serverTimestamp(), email: this.email, login: String(m.name || this.member.name || '').slice(0, 200) });
+  }
+  /** An entry from a backup: kept with its old text, marked imported; its old login and server time move into `orig`. */
+  _importedAuditDoc(entry) {
+    const e = clone(entry);
+    const orig = Object.assign({}, e.imported && e.orig ? e.orig : { uid: e.uid || '', serverAt: e.serverAt || null, email: e.email || '', login: e.login || '' });
+    // an entry type this version does not know (very old or hand-made backups) is kept as "import", its own type in orig
+    if (!AUDIT_ACTIONS.includes(e.action)) { orig.action = e.action == null ? null : String(e.action).slice(0, 40); e.action = 'import'; }
+    if (!AUDIT_ENTITIES.includes(e.entity)) { orig.entity = e.entity == null ? null : String(e.entity).slice(0, 40); e.entity = 'lab'; }
+    const out = { imported: true, orig };
+    for (const k of AUDIT_KEYS) if (k in e) out[k] = k === 'summary' || k === 'by' ? String(e[k] == null ? '' : e[k]).slice(0, k === 'by' ? 200 : 2000) : e[k];
+    return this._auditDoc(out);
+  }
   /** The whole audit log (read on demand for exports – it is not kept in memory). */
   async fullAudit() {
     if (!this.labId) return clone(this.c.audit);
     if (this._created) await this._created;
     const snap = await this.fs.getDocs(this._col('auditLog'));
-    const out = snap.docs.map(d => { const v = dec(d.data()); delete v.uid; delete v.serverAt; return v; });
+    // kept: uid + serverAt + email + login (the real login and the server time are shown and exported – Stage A #15)
+    const out = snap.docs.map(d => dec(d.data()));
     const ids = new Set(out.map(e => e.id));
     for (const e of this.c.audit) if (!ids.has(e.id)) out.push(clone(e));
     return out.sort((a, b) => ((a.at || '') < (b.at || '') ? -1 : (a.at || '') > (b.at || '') ? 1 : 0));
@@ -381,6 +576,8 @@ export class FirestoreStore {
     }
     return out.sort(byOrder).map(strip);
   }
+  /** Server-side facts per QC month document (savedAt = server time of the last write) for the review page (#12/#16). */
+  checkDocMeta() { return Object.entries(this.c.checks).map(([key, d]) => ({ key, testId: d.testId, month: d.month, savedAt: d.savedAt || null, lastMove: d.lastMove || null })); }
   checkDocKeys() { return Object.keys(this.c.checks).filter(k => Object.keys(this.c.checks[k].items).length).sort(); }
   _colOk(col) { if (!COLLECTIONS.includes(col)) throw new Error('Unknown collection ' + col); }
 
@@ -409,9 +606,15 @@ export class FirestoreStore {
     const snap = await (this.fs.getDocsFromServer || this.fs.getDocs)(this._col('joinCodes'));
     return snap.docs.map(d => dec(d.data())).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   }
-  async revokeJoinCode(code) {
+  /** Revoke a join code; the audit entry goes in the same batch (Stage A #15, review AU4). */
+  async revokeJoinCode(code, entry) {
     this._needOnline();
-    await this.fs.updateDoc(this._sub('joinCodes', code), { revoked: true });
+    const b = this.fs.writeBatch(this.db);
+    b.update(this._sub('joinCodes', code), { revoked: true });
+    const e = entry || this._entry('revoke', 'joinCode', String(code).slice(0, 3) + '…', null, { revoked: true }, 'Join code revoked: ' + String(code).slice(0, 3) + '…');
+    b.set(this._sub('auditLog', e.id), this._auditDoc(e));
+    await b.commit();
+    this.c.audit.push(clone(e));
     try { await this.fs.deleteDoc(this.fs.doc(this.db, 'joinCodes', code)); } catch (e) { /* the index may already be gone */ }
   }
   async setRole(uid, role) {
@@ -431,10 +634,23 @@ export class FirestoreStore {
     this.c.labRaw = Object.assign({}, this.c.labRaw, { ownerUid: toUid });
   }
   /** My own name and initials on my membership (shown in the staff list and used when I sign a month). */
-  async updateMyProfile(p) {
+  async updateMyProfile(p, entry) {
     const patch = {}; if (p.name != null) patch.name = String(p.name).slice(0, 80); if (p.initials != null) patch.initials = String(p.initials).slice(0, 4);
-    this.c.members[this.uid] = Object.assign({}, this.c.members[this.uid], patch);
-    await this._track(this.fs.updateDoc(this._sub('members', this.uid), patch), 'save my name');
+    const before = this.c.members[this.uid] || {};
+    const was = { name: before.name || '', initials: before.initials || '' };
+    if (Object.keys(patch).every(k => patch[k] === was[k])) return;
+    this.c.members[this.uid] = Object.assign({}, before, patch);
+    // the change of my own name / initials is audited in the same batch (Stage A #15, review AU2)
+    const b = this.fs.writeBatch(this.db);
+    b.update(this._sub('members', this.uid), patch);
+    const e = entry || this._entry('profile', 'member', this.uid, was, patch, 'Own name / initials changed: ' + [was.name || '–', was.initials || '–'].join(' / ') + ' → ' + [patch.name != null ? patch.name : was.name, patch.initials != null ? patch.initials : was.initials].map(x => x || '–').join(' / '));
+    b.set(this._sub('auditLog', e.id), this._auditDoc(e));
+    this.c.audit.push(clone(e));
+    await this._track(b.commit(), 'save my name');
+  }
+  _entry(action, entity, entityId, before, after, summary) {
+    const m = this.c.members[this.uid] || {};
+    return { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), at: new Date().toISOString(), by: m.initials || '', action, entity, entityId, summary, before: before == null ? null : clone(before), after: after == null ? null : clone(after) };
   }
   /** Leave the lab (not the owner): my membership first, then my pointer, so a refused leave never loses the pointer. */
   async leaveLab() {
@@ -484,21 +700,26 @@ export class FirestoreStore {
     for (const col of COLLECTIONS) for (const d of (Array.isArray(data[col]) ? data[col] : [])) {
       if (!d || !d.id) continue;
       if (this.c.cols[col].has(d.id)) { skipped++; continue; }
-      if (col === 'reviews') { late.push(b => this._stage(b, col, importedReview(d))); continue; }
+      if (col === 'reviews') { late.push(b => this._stage(b, col, Object.assign(importedReview(d), { importedByUid: this.uid }), { serverTime: ['importedAt'] })); continue; }
       ops.push(b => this._stage(b, col, d));
     }
     const have = new Set(this._allChecks().map(c => c.id));
-    for (const c of (data.checks || [])) { if (!c || !c.id) continue; if (have.has(c.id)) { skipped++; continue; } ops.push(b => this._stage(b, 'checks', c)); }
+    // QC records of the same test-month go in ONE write (a restore of thousands of results is far faster, and the server
+    // checks each month document once instead of once per result)
+    const groups = new Map();
+    for (const c of (data.checks || [])) { if (!c || !c.id) continue; if (have.has(c.id)) { skipped++; continue; } have.add(c.id); const k = checkKey(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+    for (const [k, list] of groups) for (let i = 0; i < list.length; i += 200) { const part = list.slice(i, i + 200); const op = b => this._stageNewChecks(b, k, part); op.n = part.length; ops.push(op); }
     // the audit log is insert-only: entries already in the account are skipped
     const auditIds = new Set((await this._serverAuditIds()).concat(this.c.audit.map(e => e.id)));
     for (const e of (data.auditLog || [])) {
       if (!e || !e.id) continue;
       if (auditIds.has(e.id)) { skipped++; continue; }
-      ops.push(b => { this.c.audit.push(clone(e)); b.set(this._sub('auditLog', e.id), this._auditDoc(e)); });
+      ops.push(b => { this.c.audit.push(clone(e)); b.set(this._sub('auditLog', e.id), this._importedAuditDoc(e)); });
     }
     ops.push(...late);
     let written = 0;
-    onProgress(0, ops.length);
+    const total = ops.reduce((n, f) => n + (f.n || 1), 0);
+    onProgress(0, total);
     const parts = [];
     const main = ops.length - late.length;
     for (let i = 0; i < main; i += BATCH) parts.push(ops.slice(i, Math.min(main, i + BATCH)));
@@ -508,8 +729,8 @@ export class FirestoreStore {
       for (const f of part) f(b);
       this.pending++; this._emitSync();
       try { await b.commit(); } finally { this.pending = Math.max(0, this.pending - 1); this._emitSync(); }
-      written += part.length;
-      onProgress(written, ops.length);
+      written += part.reduce((n, f) => n + (f.n || 1), 0);
+      onProgress(written, total);
     }
     return { written, skipped };
   }

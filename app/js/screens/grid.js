@@ -14,7 +14,7 @@ import { openEditCheck } from './entry.js';
 
 /* the grid's state survives re-renders (sync from another device, operator change); it is per analyser */
 const S = { mid: null, date: null, time: null, back: false, values: {}, confirmed: {}, expReason: '', beforeOk: false, showAll: false, saved: null };
-function reset(mid) { Object.assign(S, { mid, date: localDate(), time: localTime(), back: false, values: {}, confirmed: {}, expReason: '', beforeOk: false, showAll: false, saved: null }); }
+function reset(mid) { Object.assign(S, { mid, date: localDate(), time: localTime(), back: false, values: {}, confirmed: {}, expReason: '', beforeOk: false, showAll: false, saved: null, dateErr: '' }); }
 
 /* Stage A #2: a test with a new lot in crossover gets a second row for the new lot (recorded, not judged) */
 const key = t => t._key || t.id;
@@ -61,7 +61,7 @@ export function render(main, params, ctx) {
       <div class="f"><span class="lbl2">Control lot</span><div class="fv">${lotTxt}</div></div>
       <div class="f"><span class="lbl2">Entered by</span><div class="fv"><span class="op-av sm" aria-hidden="true">${esc(op || '?')}</span><span>${esc(op ? (opSt && opSt.name) || op : 'Not picked')}</span><button type="button" class="linkbtn" id="opBtn">Change</button></div></div>
     </div>
-    ${S.back ? `<div class="backdate gback"><div class="field"><label for="gDate">Run date</label><input type="date" class="inp" id="gDate" max="${localDate()}" value="${S.date}"></div><div class="field"><label for="gTime">Run time</label><input type="time" class="inp" id="gTime" value="${S.time}"></div><span class="help" style="grid-column:1/-1">Rules are checked in run-time order. The time you typed it is kept separately.</span></div>` : ''}
+    ${S.back ? `<div class="backdate gback"><div class="field"><label for="gDate">Run date</label><input type="date" class="inp${S.dateErr ? ' bad' : ''}" id="gDate" max="${localDate()}" value="${S.date}" ${S.dateErr ? 'aria-invalid="true" aria-describedby="gDateErr"' : ''}>${S.dateErr ? `<span class="help fx-err" id="gDateErr" role="alert" style="color:var(--stop);display:block;margin-top:4px">${esc(S.dateErr)}</span>` : ''}</div><div class="field"><label for="gTime">Run time</label><input type="time" class="inp" id="gTime" value="${S.time}"></div><span class="help" style="grid-column:1/-1">Rules are checked in run-time order. The time you typed it is kept separately.</span></div>` : ''}
     ${ln ? `<div class="note vio" style="margin-bottom:12px" data-locknote>${I('lock')}<span>${esc(ln)}</span></div>` : ''}
     ${expiredLots.length ? `<div class="note stop" style="margin-bottom:12px">${I('triangle')}<span>Lot ${esc(expiredLots.map(l => l.lotNo).join(', '))} has expired. You can still save – results are flagged. Why was an expired lot used?<span class="tags" style="margin-top:8px;display:flex" id="gExpR">${D.EXPIRED_REASONS.map(r => `<button type="button" class="tag ${S.expReason === r ? 'on' : ''}" aria-pressed="${S.expReason === r}" data-ger="${esc(r)}">${esc(r)}</button>`).join('')}</span></span></div>` : ''}
     ${earlyLots.length ? `<div class="note warn" style="margin-bottom:12px" data-lotstart>${I('calendar')}<div><b>Lot ${esc(earlyLots.map(l => l.lotNo || '–').join(', '))} was started on ${esc(fmtDate(D.beforeLotStart(earlyLots[0], S.date), fmt))}</b>, after this run date. Check the date, or confirm that the lot was already in use then.<div class="tags" style="margin-top:8px"><button type="button" class="tag ${S.beforeOk ? 'on' : ''}" aria-pressed="${S.beforeOk}" data-beforeok>The lot was in use on this date</button></div></div></div>` : ''}
@@ -224,10 +224,15 @@ function bind(main, ctx, mach, tests, rows, lotFor) {
     if (cor) { openEditCheck(ctx, cor.dataset.correct).then(() => ctx.render()); }
   });
   $$('[data-mach]', main).forEach(b => b.onclick = () => ctx.go('enter/' + b.dataset.mach));
-  const back = $('#gBack', main); if (back) back.onclick = () => { S.back = !S.back; if (!S.back) { S.date = localDate(); S.time = localTime(); } ctx.render(); };
+  const back = $('#gBack', main); if (back) back.onclick = () => { S.back = !S.back; S.dateErr = ''; if (!S.back) { S.date = localDate(); S.time = localTime(); } ctx.render(); };
   const gd = $('#gDate', main);
   if (gd) {
-    gd.onchange = () => { if (gd.value) { S.date = gd.value; S.beforeOk = false; ctx.render(); } };
+    // Stage A #17: a typed future run date is refused at the field (the max attribute only greys out the picker)
+    gd.onchange = () => {
+      if (!gd.value) return;
+      if (gd.value > localDate()) { S.dateErr = 'Run date cannot be in the future (' + fmtDate(gd.value, R.fmt()) + '). Today is ' + fmtDate(localDate(), R.fmt()) + '.'; ctx.render(); const g = $('#gDate', main); if (g) g.focus(); return; }
+      S.dateErr = ''; S.date = gd.value; S.beforeOk = false; ctx.render();
+    };
     $('#gTime', main).onchange = e => { if (e.target.value) { S.time = e.target.value; ctx.render(); } };
   }
   $$('[data-ger]', main).forEach(b => b.onclick = () => { S.expReason = b.dataset.ger; $$('[data-ger]', main).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); });
@@ -250,6 +255,7 @@ async function save(main, ctx, mach, rows, lotFor) {
     if (f) f.focus();
     toast(held.length ? 'Check the marked values first' : 'Type values to save', 'err'); return;
   }
+  if (S.date > localDate()) { toast('Run date cannot be in the future. Change the run date first.', 'err', 6000); return; }
   if (!(await ensureOperator('Saving QC results'))) return;
   const by = R.operator();
   const list = ready.map(({ t, st }) => ({ c: D.makeCheck(R.db, { testId: t.id, lotId: st.lot.id, runDate: S.date, runTime: S.time, values: st.d.values, operator: by, tags: t._x ? ['Grid entry', 'Crossover'] : ['Grid entry'], expiredReason: D.lotExpiry(st.lot, S.date).expired ? S.expReason : '' }), t, confirmed: st.odd.length > 0 }));

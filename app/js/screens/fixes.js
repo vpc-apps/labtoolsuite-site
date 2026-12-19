@@ -73,7 +73,22 @@ function renderFix(main, stopId, ctx) {
   const resolved = fix.status === 'resolved';
   let step = stepMem[fix.id] != null ? stepMem[fix.id] : resolved ? 4 : ((D.tickedCount(fix) || fix.action) ? (fix.repeatCheckIds.length ? (fix.patients.answer ? 4 : 3) : 2) : 0);
 
-  const save = async (summary) => { if (!(await ensureOperator('Every fix step'))) throw Object.assign(new Error('Pick who is entering first.'), { code: 'no-operator', quiet: true }); await R.saveFix(fix, summary); };
+  // Stage A #13: the record this page started from – only what is changed here is saved on top of the current record;
+  // when someone else changed the same field meanwhile, nothing is saved and the page shows their version
+  let base = JSON.parse(JSON.stringify(fix));
+  const save = async (summary) => {
+    if (!(await ensureOperator('Every fix step'))) throw Object.assign(new Error('Pick who is entering first.'), { code: 'no-operator', quiet: true });
+    try {
+      const out = await R.saveFix(fix, summary, base);
+      fix = D.normFix(JSON.parse(JSON.stringify(out))); base = JSON.parse(JSON.stringify(fix));
+      return true;
+    } catch (e) {
+      if (e.code !== 'conflict') throw e;
+      fix = D.normFix(JSON.parse(JSON.stringify(R.fix(fix.id)))); base = JSON.parse(JSON.stringify(fix));
+      toast(e.message, 'err', 10000);
+      return false;
+    }
+  };
   const draw = () => {
     stepMem[fix.id] = step;
     const rs = D.fixRepeatState(db, fix, R.ev(test.id));
@@ -269,7 +284,7 @@ function renderFix(main, stopId, ctx) {
         if (!(await ensureOperator('Closing a fix'))) return;
         const keep = JSON.parse(JSON.stringify(fix));
         fix.status = 'resolved'; fix.closedAt = new Date().toISOString(); fix.closedBy = R.operator() || '';
-        try { await save('Fix closed – Resolved'); } catch (e) { fix = keep; toast(friendlyError(e), 'err', 7000); draw(); return; }
+        try { if (!(await save('Fix closed – Resolved'))) { draw(); return; } } catch (e) { fix = keep; toast(friendlyError(e), 'err', 7000); draw(); return; }
         announce('Resolved.'); toast(test.name + ' is Resolved');
         ctx.render();
       };

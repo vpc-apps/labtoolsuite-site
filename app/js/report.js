@@ -106,7 +106,7 @@ function signOff(month, fmt) {
 function amendTable(month, fmt) {
   const a = RV.amendmentsFor(R.db, month, fmt);
   if (!a.length) return '';
-  return `<h3>Amended after sign-off</h3><table><tr><th style="width:22%">When</th><th style="width:10%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${a.map(x => `<tr><td>${esc(fmtDate(dayOf(x.at), fmt))} ${esc(timeOf(x.at))}</td><td>${esc(x.by || '–')}</td><td>Amended after sign-off: ${esc(x.summary)}</td><td>${x.recorded ? esc(x.reason) : 'No reason recorded'}</td></tr>`).join('')}</table>`;
+  return `<h3>Amended after sign-off</h3><table><tr><th style="width:22%">When</th><th style="width:10%">By</th><th>What changed</th><th style="width:30%">Reason</th></tr>${a.map(x => `<tr><td>${esc(fmtDate(dayOf(x.at), fmt))} ${esc(timeOf(x.at))}</td><td>${esc(x.by || '–')}</td><td>Amended after sign-off: ${esc(x.summary)}</td><td>${x.recorded ? esc(x.reason) : esc(RV.amendNote(x, fmt))}</td></tr>`).join('')}</table>`;
 }
 
 export async function printReport(month) {

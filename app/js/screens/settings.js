@@ -17,6 +17,7 @@ import { printAssessor } from '../assessor.js';
 import { staffPage } from './staff.js';
 import { auditPage } from './audit.js';
 import { planPage, featureCard } from './plan.js';
+import { auditCsv } from '../auditlog.js';
 
 // Stage 2 #10: Reports is its own page (no Settings rail); Settings is grouped: Lab · People · Analysers & tests · Rules · Data · Plan · Account
 const ALL_SECTIONS = [
@@ -347,8 +348,8 @@ function backup(body, ctx) {
   $('#csvDown', body).onclick = () => download('labqc-results-' + localDate() + '.csv', D.checksToCSV(R.db), 'text/csv');
   $('#auditDown', body).onclick = async () => {
     let log; try { log = await R.auditLog(); } catch (e) { toast('Could not read the audit log (' + (e.code || e.message) + '). Check the connection.', 'err', 6000); return; }
-    const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    download('labqc-audit-' + localDate() + '.csv', ['at,by,action,entity,entity_id,summary'].concat(log.map(a => [a.at, a.by, a.action, a.entity, a.entityId, a.summary].map(q).join(','))).join('\r\n'), 'text/csv');
+    // Stage A #15: server time, login (name, e-mail, uid) and "entered as" initials in every row
+    download('labqc-audit-' + localDate() + '.csv', auditCsv(log, R.members() || {}), 'text/csv');
   };
   $$('[data-rmcopy]', body).forEach(b => b.onclick = async () => {
     const s = kept.find(x => x.fp === b.dataset.rmcopy); if (!s) return;

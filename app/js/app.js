@@ -18,7 +18,8 @@ import * as MonthReview from './screens/monthreview.js';
 import { reviewReminder } from './review.js';
 import { buildSample } from './sample.js';
 import { loadFirebase, currentUser, loginUrl, isLocalHost } from './fb.js';
-import { FirestoreStore, findLabId } from './firestore_store.js';
+import { FirestoreStore, findLabId, unsentRecords } from './firestore_store.js';
+import { downloadUnsent, unsentSummary } from './unsent.js';
 import { userInfo, verifyBanner, resendVerification, checkVerified, openFeedback, bringInFlow, dismissOffer } from './screens/cloud.js';
 import { localDate } from './util.js';
 import { seatBanner } from './screens/plan.js';
@@ -143,6 +144,7 @@ export const bannerState = () => shell.banner || { top: '', stopInBanner: true, 
 
 let current = null;
 export function render() {
+  if (R.removed) return;   // Stage A #14: the "You were removed" screen stays
   const r = parseHash();
   // first run: no lab yet → Welcome (the sample lab always has one)
   if (!R.lab && r.name !== 'welcome') { go('welcome'); return; }
@@ -215,6 +217,28 @@ window.addEventListener('unhandledrejection', e => { console.error(e.reason); to
 function screen(html) { $('#app').innerHTML = `<div class="bootscr">${logo('Lab QC')}${html}</div>`; }
 function fatal(title, text, btn) { screen(`<div class="card bootcard"><h1>${esc(title)}</h1><p class="muted">${text}</p><div class="row" style="margin-top:16px">${btn || '<button class="btn pri" data-reload>Try again</button>'}</div></div>`); }
 
+/**
+ * Stage A #14: my login was removed while the lab was open. The lab disappears from the screen at once; what this device
+ * typed and the server refused (or never got) can be downloaded for the admin. Updates as refusals come in.
+ */
+function removedScreen(store) {
+  const lab = R.lab || {}, db = R.db;
+  const draw = () => {
+    const left = store.unsent({ all: true });
+    fatal('You were removed from ' + (lab.name || 'this lab'), `An admin removed your login from <b>${esc(lab.name || 'this lab')}</b>, so you can no longer see or change its records. `
+      + (left.length ? `<b>${esc(unsentSummary(left))} typed on this device did not reach the lab.</b> Download ${left.length === 1 ? 'it' : 'them'} and give the file to your lab admin, who can enter ${left.length === 1 ? 'it' : 'them'} again.` : 'Everything you entered on this device reached the lab.'),
+      `${left.length ? '<button class="btn pri" data-unsent>Download what was not sent</button>' : ''}<button class="btn ${left.length ? 'sec' : 'pri'}" data-reload>Continue</button><a class="btn sec" href="/login/">Log in with another account</a>`);
+  };
+  if (!removedScreen.on) {
+    removedScreen.on = true;
+    try { clearToasts(); } catch (e) { /* ignore */ }
+    document.addEventListener('click', ev => { if (ev.target.closest('[data-unsent]')) downloadUnsent(store.unsent({ all: true }), lab, db); });
+    store.onSync(() => { if (store.removed) draw(); });
+    booted = false;   // no screen of the lab is drawn again
+  }
+  draw();
+}
+
 async function openCloud() {
   screen('<p class="muted bootmsg">Opening your lab…</p>');
   let fb;
@@ -233,6 +257,9 @@ async function openCloud() {
   store.onSync(updateSync);
   store.onError((err, what) => {
     console.warn('Lab QC sync:', what, err && err.code);
+    // Stage A #14: removed from the lab while it was open – replace the screen at once (no stale lab, no fake "saved")
+    if (err && err.code === 'removed') { removedScreen(store); return; }
+    if (store.removed) return;
     if (err && err.code === 'permission-denied') toast(/^listen/.test(what || '') ? 'You no longer have access to this lab.' : 'A change was not accepted by the server (' + what + '). Your role may not allow it.', 'err', 7000);
   });
   try { await store.open(); }
@@ -241,8 +268,12 @@ async function openCloud() {
       // the lab is gone or we are no longer a member (for example a deletion that stopped half-way):
       // finish removing an owner's half-deleted lab document, then let the user start again
       try { await fb.F.deleteDoc(fb.F.doc(fb.db, 'labs', labId)); } catch (x) { /* not ours or already gone */ }
-      fatal('No access to this lab', 'Your account is no longer a member of its lab (it may have been deleted). You can start a new lab, ask the lab admin, or write to support@vpcapps.net.',
-        `<button class="btn pri" data-newlab>Start a new lab</button><a class="btn sec" href="/login/">Log in with another account</a>`);
+      // results typed on this device that never reached the lab stay available for download (Stage A #14)
+      const left = unsentRecords(user.uid, labId);
+      fatal('No access to this lab', 'Your account is no longer a member of its lab (it may have been deleted). You can start a new lab, ask the lab admin, or write to support@vpcapps.net.'
+        + (left.length ? ` <b>${esc(unsentSummary(left))} typed on this device never reached the lab.</b> Download them and give the file to your lab admin before you start a new lab.` : ''),
+        `${left.length ? '<button class="btn pri" data-unsent>Download what was not sent</button>' : ''}<button class="btn ${left.length ? 'sec' : 'pri'}" data-newlab>Start a new lab</button><a class="btn sec" href="/login/">Log in with another account</a>`);
+      document.addEventListener('click', ev => { if (ev.target.closest('[data-unsent]')) downloadUnsent(unsentRecords(user.uid, labId), { id: labId }, null); });
       document.addEventListener('click', async ev => {
         if (!ev.target.closest('[data-newlab]')) return;
         try { await fb.F.deleteDoc(fb.F.doc(fb.db, 'users', user.uid)); location.reload(); } catch (x) { toast('Could not reset (' + (x.code || x.message) + ')', 'err'); }
@@ -289,7 +320,7 @@ async function openCloud() {
     fatal('Lab QC could not start', 'Something went wrong while opening your lab (' + esc(e.code || e.message || 'error') + '). Please try again.');
     return;
   }
-  R.onChange(info => { if (info.external) { render(); if (!info.initial) toast(R.cloud && !R.sandbox ? 'Updated from another device or tab' : 'Updated from another tab', '', 3200, 'external'); } });
+  R.onChange(info => { if (info.external && !R.removed) { render(); if (!info.initial) toast(R.cloud && !R.sandbox ? 'Updated from another device or tab' : 'Updated from another tab', '', 3200, 'external'); } });
   window.addEventListener('online', () => { online = true; updateSync(); if (R.cloud && !R.sandbox) toast('Back online. Syncing your changes…'); });
   window.addEventListener('offline', () => { online = false; updateSync(); if (R.cloud && !R.sandbox) toast('You are offline. Keep working – changes sync when you are back online.', '', 5000); });
   booted = true;

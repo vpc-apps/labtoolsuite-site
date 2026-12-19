@@ -146,15 +146,18 @@ function signPanel(month, rv, fmt, ro, d) {
 }
 
 /* ---------------------------------------------------------------- signed month */
+/** Who brought an imported review in (Stage A #16): the login's name or e-mail. */
+function importer(rv) { const m = (R.members() || {})[rv.importedByUid]; return m ? (m.name || m.email || '') : ''; }
 function signedView(month, rv, fmt) {
   const s = rv.signedBy || {};
   const amends = RV.amendmentsFor(R.db, month, fmt);
+  const late = amends.filter(a => a.late && a.action === 'add').length, odd = amends.filter(a => a.unexplained).length;
   const cards = testCards(month);
   const notes = rv.tests || {};
   const sum = rv.summary || {};
   const at = rv.signedAt || '';
   return `<div class="card locked"><div class="ic">${I('lock', 'xl')}</div><h2>${esc(monthName(month))} is signed and locked</h2>
-      <p class="muted lk-p">Signed by <b>${esc(s.name || s.initials || '–')}</b>${s.role ? ' (' + esc(s.role) + ')' : ''}${s.email ? ' · account ' + esc(s.email) : ''} on ${esc(fmtDate(dayOf(at), fmt))} at ${esc(timeOf(at))}${rv.signedServerAt || s.uid ? ' · password confirmed' : ''}. Any change from now on is recorded as an amendment.${rv.imported ? ' Signed in previous lab (imported) – not signed in this account.' : ''}</p>
+      <p class="muted lk-p">Signed by <b>${esc(s.name || s.initials || '–')}</b>${s.role ? ' (' + esc(s.role) + ')' : ''}${s.email ? ' · account ' + esc(s.email) : ''} on ${esc(fmtDate(dayOf(at), fmt))} at ${esc(timeOf(at))}${rv.signedServerAt || s.uid ? ' · password confirmed' : ''}. Any change from now on is recorded as an amendment.${rv.imported ? ' Signed in previous lab (imported) – not signed in this account, signature not verified' + (rv.importedAt ? ': brought in on ' + esc(fmtDate(dayOf(rv.importedAt), fmt)) + ' ' + esc(timeOf(rv.importedAt)) + (importer(rv) ? ' by ' + esc(importer(rv)) : '') : '') + '.' : ''}</p>
       ${rv.comment ? `<p class="lk-c">“${esc(rv.comment)}”</p>` : ''}
       <div class="lk-acts"><button class="btn pri" data-assessor>${I('download')}Download assessor pack (PDF)</button><a class="btn sec" href="#/today">Back to Today</a></div></div>
     <div class="sign-grid" style="margin-top:20px"><div class="card rcard rv-card"><h2 class="rv-h">Sign-off</h2>
@@ -164,7 +167,9 @@ function signedView(month, rv, fmt) {
       ${cards.filter(c => (notes[c.test.id] || {}).note).length ? `<h3 class="rv-h3">Notes from the test review</h3><ul class="ckl">${cards.filter(c => (notes[c.test.id] || {}).note).map(c => `<li>${I('note', 'sm')}<span><b>${esc(c.test.name)}</b> – ${esc(notes[c.test.id].note)}</span></li>`).join('')}</ul>` : ''}
       ${(rv.periods || []).length ? `<h3 class="rv-h3">Earlier sign-offs</h3><ul class="ckl">${rv.periods.map(p => `<li>${I('unlock', 'sm')}<span>${esc(p.signedBy ? p.signedBy.name || p.signedBy.initials : '–')} ${esc(fmtDate(dayOf(p.signedAt), fmt))} – unlocked ${esc(fmtDate(dayOf(p.unlockedAt), fmt))} by ${esc(p.unlockedBy || '–')}: ${esc(p.unlockReason || '')}</span></li>`).join('')}</ul>` : ''}</div>
     <div class="card rcard rv-card"><h2 class="rv-h">Amended after sign-off <span class="cnt-pill">${amends.length}</span></h2>
-      ${amends.length ? `<ul class="rv-amend">${amends.map(a => `<li class="${a.recorded ? '' : 'unrec'}"><span class="am-ic">${I('pen', 'sm')}</span><div><b>${esc(a.summary)}</b><div class="help">${esc(fmtDate(dayOf(a.at), fmt))} ${esc(timeOf(a.at))} · ${esc(a.by || '–')}</div><div class="am-r">${a.recorded ? 'Reason: ' + esc(a.reason) : 'No reason recorded – entered on a device that had not synced the sign-off'}</div></div></li>`).join('')}</ul>` : `<p class="muted">No changes since ${esc(monthName(month))} was signed.</p>`}
+      ${late ? `<div class="note warn" style="margin-bottom:10px" data-late>${I('clock')}<span><b>${late} result${late === 1 ? '' : 's'} reached the server after ${esc(monthName(month))} was signed</b> (typed on a device that was offline). ${late === 1 ? 'It was' : 'They were'} not part of what was signed – check ${late === 1 ? 'it' : 'them'} below.</span></div>` : ''}
+      ${odd ? `<div class="note stop" style="margin-bottom:10px" data-unexplained>${I('triangle')}<span><b>Records changed without an amendment</b>: ${odd} change${odd === 1 ? '' : 's'} to this month's QC records reached the server after the sign-off with no amendment explaining ${odd === 1 ? 'it' : 'them'}. Check the audit log.</span></div>` : ''}
+      ${amends.length ? `<ul class="rv-amend">${amends.map(a => `<li class="${a.recorded ? '' : 'unrec'}"><span class="am-ic">${I('pen', 'sm')}</span><div><b>${esc(a.summary)}</b><div class="help">${esc(fmtDate(dayOf(a.at), fmt))} ${esc(timeOf(a.at))} · ${esc(a.by || '–')}</div><div class="am-r">${esc(RV.amendNote(a, fmt))}</div></div></li>`).join('')}</ul>` : `<p class="muted">No changes since ${esc(monthName(month))} was signed.</p>`}
       ${R.isAdmin() ? `<div class="rv-unlock"><h3 class="rv-h3">Unlock this month</h3><p class="help">Only when the review itself must be redone (for example a wrong month was signed). Corrections do not need an unlock: they are saved as amendments. The unlock and its reason are kept in the audit log and on the assessor pack.</p><button class="btn dangerl sm" id="rvUnlock">${I('unlock', 'sm')}Unlock month…</button></div>` : ''}</div></div>`;
 }
 

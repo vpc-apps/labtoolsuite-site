@@ -75,7 +75,7 @@ export function openTestEntry(ctx, testId, opts) {
         <button type="button" class="op add" id="opAdd">${I('plus', 'sm')} ${ops.length ? 'Add' : 'Add your initials'}</button></div>
       <div class="op-new" id="opNewRow" hidden style="margin-top:8px"><input class="inp" id="opNewIn" maxlength="4" placeholder="Initials" aria-label="New initials"><button type="button" class="btn sec sm" id="opNewOk">Add</button></div>
       <div class="when"><span>${I('clock', 'sm')}<span id="whenTxt"></span></span><button type="button" class="linkbtn" id="backBtn">${st.back ? 'Use now' : 'Entering a past result? Change date/time'}</button></div>
-      <div class="backdate" id="backBox" ${st.back ? '' : 'hidden'}><div class="field"><label for="bdDate">Run date</label><input type="date" class="inp" id="bdDate" max="${localDate()}" value="${st.date}"></div><div class="field"><label for="bdTime">Run time</label><input type="time" class="inp" id="bdTime" value="${st.time}"></div><span class="help" style="grid-column:1/-1">Rules are checked in run-time order. The time you typed it is kept separately.</span></div>
+      <div class="backdate" id="backBox" ${st.back ? '' : 'hidden'}><div class="field"><label for="bdDate">Run date</label><input type="date" class="inp${st.dateErr ? ' bad' : ''}" id="bdDate" max="${localDate()}" value="${st.date}" ${st.dateErr ? 'aria-invalid="true" aria-describedby="bdDateErr"' : ''}>${st.dateErr ? `<span class="help" id="bdDateErr" role="alert" style="color:var(--stop);display:block;margin-top:4px">${esc(st.dateErr)}</span>` : ''}</div><div class="field"><label for="bdTime">Run time</label><input type="time" class="inp" id="bdTime" value="${st.time}"></div><span class="help" style="grid-column:1/-1">Rules are checked in run-time order. The time you typed it is kept separately.</span></div>
       <div style="margin-top:10px">${st.noteOpen ? `<div class="field"><label for="noteIn">Note</label><textarea class="inp" id="noteIn" rows="2" placeholder="e.g. new vial opened at 08:00">${esc(st.note)}</textarea></div>` : `<button type="button" class="linkbtn" id="noteBtn">${I('note', 'sm')}Add a note</button>`}</div>
       <div class="sh-foot"><div class="runprev none" id="runprev" aria-live="off"></div><div id="typoBox" class="typo" hidden></div><div class="entry-actions"><button class="btn pri lg block" id="saveBtn" type="button">Save</button></div><div class="help" id="saveErr" style="color:var(--stop);margin-top:6px" hidden></div></div>`;
     bindForm(tg);
@@ -128,6 +128,9 @@ export function openTestEntry(ctx, testId, opts) {
     if (st.back) {
       $('#bdDate', body).onchange = e => {
         if (!e.target.value) return;
+        // Stage A #17: a typed future run date is refused at the field
+        if (e.target.value > localDate()) { st.dateErr = 'Run date cannot be in the future (' + fmtDate(e.target.value, R.fmt()) + ').'; keepValues(); form(); update(); $('#bdDate', body).focus(); return; }
+        st.dateErr = '';
         st.date = e.target.value; keepValues();
         const nl = D.lotOnDate(db, testId, st.date);
         if (nl && nl.id !== lot.id) { st.values = Object.fromEntries(lot.levels.map((lv, i) => [nl.levels[i] ? nl.levels[i].id : lv.id, st.values[lv.id] || ''])); lot = nl; st.expired = ''; sh.setHead({ kicker: opts.repeatOf ? 'Repeat QC' : 'Enter QC', title: test.name, sub: subFor() }); toast('Lot ' + (lot.lotNo || '–') + ' was in use on that date'); }
