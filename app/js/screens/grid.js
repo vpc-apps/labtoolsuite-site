@@ -16,6 +16,8 @@ import { openEditCheck } from './entry.js';
 const S = { mid: null, date: null, time: null, back: false, values: {}, confirmed: {}, expReason: '', beforeOk: false, showAll: false, saved: null };
 function reset(mid) { Object.assign(S, { mid, date: localDate(), time: localTime(), back: false, values: {}, confirmed: {}, expReason: '', beforeOk: false, showAll: false, saved: null }); }
 
+/* Stage A #2: a test with a new lot in crossover gets a second row for the new lot (recorded, not judged) */
+const key = t => t._key || t.id;
 const machinesWithTests = db => db.machines.slice().sort((a, b) => (a.order || 0) - (b.order || 0)).filter(m => D.testsOfMachine(db, m.id).some(t => D.currentLot(db, t.id)));
 function dueCount(db, mid, date) {
   return D.testsOfMachine(db, mid).filter(t => D.currentLot(db, t.id)).filter(t => { const ds = D.dayState(db, t, date); return ds.scheduled && !ds.done && !ds.closed; }).length;
@@ -34,15 +36,16 @@ export function render(main, params, ctx) {
   if (S.mid !== mach.id) reset(mach.id);
   if (!S.back) { S.date = localDate(); S.time = localTime(); }
   const tests = D.testsOfMachine(db, mach.id).filter(t => D.currentLot(db, t.id));
-  const lotFor = t => D.lotOnDate(db, t.id, S.date);   // back-dated rows use the lot that was in use on that date
+  const lotFor = t => t._x || D.lotOnDate(db, t.id, S.date);   // back-dated rows use the lot that was in use on that date
   const enteredOn = t => D.liveChecks(db, t.id).filter(c => c.runDate === S.date && D.hasValues(c));
   let rows = tests.filter(t => S.showAll || !enteredOn(t).length || (S.values[t.id] && Object.values(S.values[t.id]).some(v => String(v).trim())));
   const allDone = !rows.length;
   if (allDone) rows = tests;
+  rows = rows.flatMap(t => { const x = D.crossoverLot(db, t.id); return x && S.date >= String(x.openedAt || '').slice(0, 10) ? [t, Object.assign({}, t, { _x: x, _key: t.id + '~x' })] : [t]; });
   const maxLv = Math.max(1, ...tests.map(t => lotFor(t).levels.length));
   const firstLot = lotFor(tests[0]);
   const colName = i => { const lv = firstLot && firstLot.levels[i]; if (!lv) return 'Level ' + (i + 1); const n = (lv.name || '').trim(); return 'Level ' + (i + 1) + (n && !/^(level|lvl|l)\s*\d+$/i.test(n) ? ' · ' + n : ''); };
-  const lots = [...new Set(rows.map(lotFor))];
+  const lots = [...new Set(rows.filter(t => !t._x).map(lotFor))];
   const expiredLots = lots.filter(l => D.lotExpiry(l, S.date).expired);
   const earlyLots = lots.filter(l => D.beforeLotStart(l, S.date));
   const shift = D.shiftFor(db.lab, S.time) || '–';
@@ -80,8 +83,8 @@ export function render(main, params, ctx) {
 function rowHtml(t, ti, lot, maxLv) {
   const tg = D.targetSnapshot(R.db, t.id, lot, S.date + 'T' + S.time);
   const li = D.learningInfo(R.db, t.id, R.ev(t.id));
-  const vals = S.values[t.id] || {};
-  return `<div class="eg-row" role="row" data-t="${esc(t.id)}"><div class="tn" role="rowheader"><b>${esc(t.name)}</b><small>${esc(t.unit || '')}${li.state === 'learning' ? ' · learning ' + li.n + '/' + li.need : ''}</small></div>
+  const vals = S.values[key(t)] || {};
+  return `<div class="eg-row ${t._x ? 'xrow' : ''}" role="row" data-t="${esc(key(t))}"><div class="tn" role="rowheader"><b>${esc(t.name)}</b><small>${t._x ? 'new lot ' + esc(t._x.lotNo || '–') + ' · crossover, not judged' : esc(t.unit || '') + (li.state === 'learning' ? ' · no QC limits' : '')}</small></div>
     ${[...Array(maxLv).keys()].map(i => { const lv = lot.levels[i]; if (!lv) return '<div role="cell"></div>'; const x = tg[lv.id];
       const id = `g-${ti}-${i}`;
       return `<div class="cell" role="cell" data-cell="${esc(lv.id)}"><label class="lbl" for="${id}">${esc(D.levelLabel(lv, i))}</label><input class="val gcell" id="${id}" data-r="${ti}" data-c="${i}" data-lv="${esc(lv.id)}" inputmode="decimal" autocomplete="off" enterkeyhint="next" aria-label="${esc(t.name)} ${esc(D.levelLabel(lv, i))}" aria-describedby="${id}-h" value="${esc(vals[lv.id] || '')}"><span class="hint" id="${id}-h">${x ? `<b>${esc(fmtNum(x.mean, x.mean))}</b> ± ${esc(fmtNum(x.sd, x.mean))}` : 'no target yet'}<span class="z"></span></span></div>`; }).join('')}
@@ -111,7 +114,7 @@ function doneList(tests, maxLv, fmt) {
 
 /* ---------- live verdicts ---------- */
 function rowDraft(t, lotFor) {
-  const vals = S.values[t.id] || {};
+  const vals = S.values[key(t)] || {};
   if (!Object.values(vals).some(v => String(v).trim() !== '')) return null;
   const lot = lotFor(t);
   const clean = {};
@@ -120,7 +123,7 @@ function rowDraft(t, lotFor) {
 }
 /** The row's state: empty | bad (not a number) | check (decimal slip, not confirmed) | ready (+ status). */
 function rowState(t, lotFor) {
-  const vals = S.values[t.id] || {};
+  const vals = S.values[key(t)] || {};
   const bad = Object.entries(vals).filter(([, v]) => String(v).trim() !== '' && !isFinite(parseNum(v))).map(([k]) => k);
   if (bad.length) return { kind: 'bad', bad };
   const d = rowDraft(t, lotFor);
@@ -129,12 +132,12 @@ function rowState(t, lotFor) {
   const odd = D.implausibleValues(d, lot, t);
   const b = D.evaluateTest(R.db, t.id, { draft: d }).byCheck[d.id];
   const early = !!D.beforeLotStart(lot, S.date) && !S.beforeOk;
-  if (odd.length && !S.confirmed[t.id]) return { kind: 'check', odd, d, b, lot };
+  if (odd.length && !S.confirmed[key(t)]) return { kind: 'check', odd, d, b, lot };
   return { kind: early ? 'early' : 'ready', d, b, odd, lot };
 }
-const plain = (b) => b.status === 'stop' ? 'Hold patient results as your SOP says' : b.status === 'warn' ? 'Check the chart before reporting' : b.status === 'learning' ? 'Recorded – not checked until there are targets' : 'Within 2 SD';
+const plain = (b) => b.status === 'stop' ? 'Hold patient results as your SOP says' : b.status === 'warn' ? 'Check the chart before reporting' : b.status === 'learning' ? 'Not evaluated – no QC limits for this lot' : b.status === 'crossover' ? 'Recorded for the new lot – the current lot decides' : 'Within 2 SD';
 function refreshRow(main, t, lotFor) {
-  const row = main.querySelector(`.eg-row[data-t="${CSS.escape(t.id)}"]`); if (!row) return null;
+  const row = main.querySelector(`.eg-row[data-t="${CSS.escape(key(t))}"]`); if (!row) return null;
   const st = rowState(t, lotFor);
   const cell = row.querySelector('[data-res]');
   const zs = st.b ? st.b.z : {};
@@ -156,7 +159,7 @@ function refreshRow(main, t, lotFor) {
     row.classList.add('is-check');
     const o = st.odd[0], lvIdx = o.idx;
     const ratio = o.target && o.target.mean > 0 && o.value > 0 ? (o.value > o.target.mean ? Math.round(o.value / o.target.mean) + '× higher' : Math.round(o.target.mean / o.value) + '× lower') + ' than the target' : o.why;
-    cell.innerHTML = `${chip('check', 'Check value')}<span class="why">Level ${lvIdx + 1} is ${esc(ratio)} – decimal slip?${st.odd.length > 1 ? ` (+${st.odd.length - 1} more)` : ''}</span><button type="button" class="btn sec sm confirm" data-vok="${esc(t.id)}">Value is correct</button>`;
+    cell.innerHTML = `${chip('check', 'Check value')}<span class="why">Level ${lvIdx + 1} is ${esc(ratio)} – decimal slip?${st.odd.length > 1 ? ` (+${st.odd.length - 1} more)` : ''}</span><button type="button" class="btn sec sm confirm" data-vok="${esc(key(t))}">Value is correct</button>`;
     return st;
   }
   const b = st.b, s = b.status;
@@ -171,7 +174,7 @@ function refreshAll(main, rows, lotFor) {
   for (const t of rows) {
     const st = refreshRow(main, t, lotFor);
     const lot = lotFor(t); cells += lot.levels.length;
-    values += Object.values(S.values[t.id] || {}).filter(v => String(v).trim() !== '').length;
+    values += Object.values(S.values[key(t)] || {}).filter(v => String(v).trim() !== '').length;
     if (!st) continue;
     if (st.kind === 'ready') { counts.ready++; if (st.b.status === 'warn') counts.warn++; if (st.b.status === 'stop') counts.stop++; }
     if (st.kind === 'check' || st.kind === 'bad') counts.check++;
@@ -189,7 +192,7 @@ function bind(main, ctx, mach, tests, rows, lotFor) {
   const upd = () => refreshAll(main, rows, lotFor);
   cells.forEach((inp, k) => {
     const t = rows[+inp.dataset.r];
-    inp.oninput = () => { (S.values[t.id] = S.values[t.id] || {})[inp.dataset.lv] = inp.value; delete S.confirmed[t.id]; upd(); };
+    inp.oninput = () => { (S.values[key(t)] = S.values[key(t)] || {})[inp.dataset.lv] = inp.value; delete S.confirmed[key(t)]; upd(); };
     inp.onkeydown = e => {
       if (e.key === 'Enter') { e.preventDefault(); const nx = cells[k + 1]; if (nx) nx.focus(); else $('#gSave', main).focus(); }
     };
@@ -203,7 +206,7 @@ function bind(main, ctx, mach, tests, rows, lotFor) {
       lines.forEach((line, dr) => line.split('\t').forEach((v, dc) => {
         const cell = main.querySelector(`.gcell[data-r="${r0 + dr}"][data-c="${c0 + dc}"]`);
         if (!cell || !isFinite(parseNum(v))) return;
-        cell.value = v.trim(); const tt = rows[r0 + dr]; (S.values[tt.id] = S.values[tt.id] || {})[cell.dataset.lv] = cell.value; delete S.confirmed[tt.id]; filled++;
+        cell.value = v.trim(); const tt = rows[r0 + dr]; (S.values[key(tt)] = S.values[key(tt)] || {})[cell.dataset.lv] = cell.value; delete S.confirmed[key(tt)]; filled++;
       }));
       upd(); toast(plural(filled, 'value') + ' pasted');
     };
@@ -249,7 +252,8 @@ async function save(main, ctx, mach, rows, lotFor) {
   }
   if (!(await ensureOperator('Saving QC results'))) return;
   const by = R.operator();
-  const list = ready.map(({ t, st }) => ({ c: D.makeCheck(R.db, { testId: t.id, lotId: st.lot.id, runDate: S.date, runTime: S.time, values: st.d.values, operator: by, tags: ['Grid entry'], expiredReason: D.lotExpiry(st.lot, S.date).expired ? S.expReason : '' }), t, confirmed: st.odd.length > 0 }));
+  const list = ready.map(({ t, st }) => ({ c: D.makeCheck(R.db, { testId: t.id, lotId: st.lot.id, runDate: S.date, runTime: S.time, values: st.d.values, operator: by, tags: t._x ? ['Grid entry', 'Crossover'] : ['Grid entry'], expiredReason: D.lotExpiry(st.lot, S.date).expired ? S.expReason : '' }), t, confirmed: st.odd.length > 0 }));
+  for (const x of list) if (x.t._x) { const main0 = list.find(y => y.t.id === x.t.id && !y.t._x); if (main0) x.c.crossoverOf = main0.c.id; }
   for (const x of list) { const bl = D.beforeLotStart(R.lot(x.c.lotId), S.date); if (bl) x.c.beforeLotStart = bl; }
   if (list.some(x => D.lotExpiry(R.lot(x.c.lotId), S.date).expired) && !S.expReason) { toast('Pick why an expired lot was used', 'err'); const f = $('[data-ger]', main); if (f) f.focus(); return; }
   const am = await amendReasonFor([S.date], 'These results');
@@ -261,8 +265,8 @@ async function save(main, ctx, mach, rows, lotFor) {
     if (conf.length) await R.saveChecks(conf, { amendReason: am.reason, valuesConfirmed: true });
   } catch (e) { saving = false; toast(friendlyError(e), 'err', 6000); $('#gSave', main).disabled = false; return; }
   saving = false;
-  const res = list.map(({ c, t }) => { const b = R.ev(t.id).byCheck[c.id] || { status: 'learning', rules: [] }; return { id: c.id, name: t.name, s: b.status, rule: (b.rules || []).filter(r => r !== '1_2s').map(D.ruleLabel).join(', ') }; });
-  for (const { t } of list) { delete S.values[t.id]; delete S.confirmed[t.id]; }
+  const res = list.map(({ c, t }) => { const b = R.ev(t.id).byCheck[c.id] || { status: 'learning', rules: [] }; return { id: c.id, name: t.name + (t._x ? ' (new lot)' : ''), s: b.status, rule: (b.rules || []).filter(r => r !== '1_2s').map(D.ruleLabel).join(', ') }; });
+  for (const { t } of list) { delete S.values[key(t)]; delete S.confirmed[key(t)]; }
   S.saved = { res, time: S.time, by };
   const stops = res.filter(x => x.s === 'stop');
   announce(`${plural(res.length, 'test')} saved. ${stops.length ? stops.length + ' Stop: ' + stops.map(x => x.name).join(', ') + '.' : 'No Stop.'}`);

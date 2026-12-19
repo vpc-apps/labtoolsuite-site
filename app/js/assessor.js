@@ -8,7 +8,7 @@ import * as RV from './review.js';
 import { esc, fmtDate, fmtDateShort, fmtNum, monthName, localDate, prevMonth, monthShort, dayOf, timeOf } from './util.js';
 import { ljSvg } from './chart.js';
 
-const STATUS_WORD = { pass: 'Pass', warn: 'Warning', stop: 'Stop', learning: 'Not checked', empty: '–' };
+const STATUS_WORD = { pass: 'Pass', warn: 'Warning', stop: 'Stop', learning: 'Not evaluated', crossover: 'Crossover (not judged)', empty: '–' };
 /** Free plan footer (DESIGN 2.4). TODO(P5): the plan comes from the plan-check Worker; until then 'free' or unknown shows it. */
 export const showFreeFooter = plan => !plan || plan === 'free' || plan === 'unknown';
 /** A CSS string literal for the page footer: quotes, backslashes and tags from a lab name cannot break out of it. */
@@ -19,11 +19,16 @@ function fixText(f, db, fmt) {
   const lines = [];
   const ticks = Object.keys(f.checklist || {}).filter(k => f.checklist[k]).map(k => (k === 'other' ? (f.other || 'Other') : D.FIX_ITEMS[k]));
   lines.push(['Checklist', ticks.length ? ticks.join('; ') : 'nothing ticked']);
+  if (f.cause || f.causeNotFound) lines.push(['Cause', f.cause ? f.cause : 'not found – ruled out: ' + (f.ruledOut || '–')]);
+  if (f.action) lines.push(['Action taken', f.action + (f.preventive ? ' · preventive: ' + f.preventive : '')]);
   const reps = (f.repeatCheckIds || []).map(id => D.byId(db.checks, id)).filter(c => c && !c.deleted);
   const ev = reps.length ? R.ev(f.testId) : null;
   lines.push(['Repeat', reps.length ? reps.map(c => `${fmtDate(c.runDate, fmt)} ${c.runTime || ''} → ${STATUS_WORD[(ev.byCheck[c.id] || {}).status] || '–'}`).join('; ') : (f.closedWithoutRepeat ? 'none – ' + f.closedWithoutRepeat : 'none yet')]);
   const p = f.patients || {};
-  lines.push(['Patient impact', p.answer === 'yes' ? 'Patient results were reported since the last passing QC' + [p.retested ? 'retained samples re-tested' : '', p.corrected ? 'corrected reports issued' : '', p.count ? p.count + ' patients' : ''].filter(Boolean).map(x => '; ' + x).join('') : p.answer === 'no' ? 'No patient results reported since the last passing QC' : 'not answered']);
+  lines.push(['Patient impact', p.answer === 'yes' ? 'Patient results were reported since the last passing QC' + [p.retested ? 'retained samples re-tested' : '', p.corrected ? 'corrected reports issued' : '', p.count ? p.count + ' patient results re-tested' : '', p.changed ? p.changed + ' with a significant change' : '', p.reportRef ? 'reports ' + p.reportRef : '', p.notifiedWho ? 'told ' + p.notifiedWho + (p.notifiedAt ? ' ' + String(p.notifiedAt).replace('T', ' ') : '') : ''].filter(Boolean).map(x => '; ' + x).join('') : p.answer === 'no' ? 'No patient results reported since the last passing QC' : 'not answered']);
+  if (p.to) lines.push(['Look-back window', String(p.from || '–').replace('T', ' ') + ' → ' + String(p.to).replace('T', ' ')]);
+  if (f.resume && f.resume.by) lines.push(['Testing resumed', 'authorised by ' + f.resume.by]);
+  if ((f.episodeCheckIds || []).length) lines.push(['Same problem', 'also covers ' + f.episodeCheckIds.length + ' later Stop' + (f.episodeCheckIds.length === 1 ? '' : 's') + ' (no accepted run in between)']);
   if (f.note) lines.push(['Note', f.note]);
   const status = f.status === 'resolved' ? `Resolved ${fmtDate(dayOf(f.closedAt), fmt)}${f.closedBy ? ' by ' + f.closedBy : ''}${f.reviewedBy ? ' · reviewed by ' + f.reviewedBy : ''}` : 'OPEN – carried forward';
   return { status, lines, open: f.status !== 'resolved' };
@@ -135,7 +140,7 @@ export function assessorHtml(month) {
     <tr><th>Distance from target</th><td>z = (value − target mean) ÷ target SD, using the target that applied when the run was made (shown on the charts as ± SD)</td></tr>
     <tr><th>Statistics</th><td>Values from rejected runs (Stops) are left out of n, mean, SD and CV; they stay on the charts. Mean, SD and CV are calculated on the control lot with the most results in the month (two lots are never mixed); the distance from target uses every accepted result.</td></tr>
     <tr><th>Review flags</th><td>“CV up” when this month's CV is more than ${cfg.cvUpPct}% above last month's (both months with ${RV.MIN_N_CV}+ accepted values); “mean moved” when the average distance from target changed by more than ${cfg.meanShiftSd} SD since last month (or is more than ${cfg.meanShiftSd} SD from target when last month has no data).</td></tr>
-    <tr><th>Rules</th><td>Warning: 1-2s. Stop (2 levels): 1-3s, 2-2s, R-4s, 4-1s, 10x. Stop (3 levels): 1-3s, 2of3-2s, R-4s, 3-1s, 6x. Labs may choose their own rule set per test.</td></tr>
+    <tr><th>Rules</th><td>Warning: 1-2s. Stop (2 levels): 1-3s, 2-2s, R-4s, 4-1s, 10x. Stop (3 levels): 1-3s, 2of3-2s, R-4s, 9x (runs before 19-12-2026: 1-3s, 2of3-2s, R-4s, 3-1s, 6x). Each run is judged with the rules in force when it was entered. Labs may choose their own rule set per test.</td></tr>
     <tr><th>Target sources</th><td>Bottle insert (range read as ±2 or ±3 SD: SD = (high − low) ÷ 2k), own targets from accepted runs (shown with n), copied from the previous lot, or entered by hand with a reason. Every change is kept in the target history and the audit log.</td></tr></table>
     <p class="ap-small">Rules follow the widely published multirule approach (Westgard-style rules); Westgard Rules is a trademark of Westgard QC, Inc. – Lab QC is not affiliated. Lab QC helps you record and review internal QC and helps you meet QC record requirements (ISO 15189, NABL 112, CLIA); it is not a medical device and does not replace your lab's SOP or your quality manager's judgement.</p>
     ${free ? '<p class="ap-free">Made with Lab QC Free · labtoolsuite.com</p>' : ''}</section>`;

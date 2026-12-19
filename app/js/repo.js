@@ -197,7 +197,20 @@ export const R = {
     const b = this.test(t.id);
     // the unit is part of every stored result: once a test has results it cannot change (FIX_BATCH #3)
     if (b && String(b.unit || '') !== String(t.unit || '') && D.testHasResults(this.db, t.id)) { const e = new Error('The unit of ' + b.name + ' cannot change because it already has results. Archive this test and add a new one with the new unit (the history is kept).'); e.code = 'unit-locked'; throw e; }
+    // Stage A #9: runs saved before rule sets were stored keep the rules of their time when the rule set changes
+    if (b && !b.legacyRuleSpec && (String(b.ruleset || '') !== String(t.ruleset || '') || (b.rules || []).join() !== (t.rules || []).join())) {
+      const lot = D.currentLot(this.db, b.id);
+      t.legacyRuleSpec = D.ruleSpecOf(b, lot ? lot.levels.length : 2, 1);
+    }
     return this._saveTest(t, quiet, b);
+  },
+  /** Before a lot with a different number of levels becomes current, freeze the old rules of each test (Stage A #9). */
+  async _freezeRulesForLot(l) {
+    for (const id of l.testIds || []) {
+      const t = this.test(id), cur = D.currentLot(this.db, id);
+      if (!t || t.legacyRuleSpec || !cur || cur.id === l.id || cur.levels.length === l.levels.length) continue;
+      await this._saveTest(Object.assign({}, t, { legacyRuleSpec: D.ruleSpecOf(t, cur.levels.length, 1) }), true, t);
+    }
   },
   async _saveTest(t, quiet, b) { if (!t.createdAt) t.createdAt = nowStamp(); if (!t.createdDate) t.createdDate = localDate(); await this._put('tests', t); await this._audit(b ? 'update' : 'create', 'test', t.id, b, t, (b ? 'Test changed: ' : 'Test added: ') + t.name); if (!quiet) this.emit(); return t; },
   async saveLot(l, quiet) {
@@ -205,6 +218,7 @@ export const R = {
     // a NEW control lot that has already expired is refused unless the reason is recorded (FIX_BATCH #11)
     if (!b && D.lotExpiredOn(l.expiry, localDate()) && !(l.expiredOverride && String(l.expiredOverride.reason || '').trim())) { const e = new Error('This control lot expired on ' + fmtDate(l.expiry, this.fmt()) + '. Use a lot that is in date, or give the reason for using it.'); e.code = 'lot-expired'; throw e; }
     if (!b && l.expiredOverride && !l.expiredOverride.at) l.expiredOverride = Object.assign({ at: nowStamp(), by: this.by() }, l.expiredOverride);
+    if (l.status !== 'retired') await this._freezeRulesForLot(l);
     return this._saveLot(l, quiet, b);
   },
   async _saveLot(l, quiet, b) { if (!l.createdAt) l.createdAt = nowStamp(); await this._put('lots', l); await this._audit(b ? 'update' : 'create', 'lot', l.id, b, l, (b ? 'Control lot changed: ' : 'Control lot added: ') + (l.lotNo || '')); if (!quiet) this.emit(); return l; },
@@ -240,12 +254,41 @@ export const R = {
     }
     this.emit();
   },
-  async lockOwnTargets(testId, proposal) {
+  /**
+   * Lock in own targets (Stage A #6). decisions: { checkId: { exclude: bool, reason } } for the values beyond 3 SD that
+   * the app listed – every listed value needs a decision with a reason; the ones left out are stored on the target.
+   */
+  async lockOwnTargets(testId, proposal, decisions) {
+    decisions = decisions || {};
+    const outl = Object.values(proposal.levels).flatMap(p => p.outliers || []);
+    for (const o of outl) { const d = decisions[o.checkId]; if (!d || !String(d.reason || '').trim()) { const e = new Error('Decide for every value beyond 3 SD: keep it or leave it out, with a reason.'); e.code = 'outlier-decision'; throw e; } }
+    const excl = outl.filter(o => decisions[o.checkId].exclude).map(o => o.checkId);
+    const p2 = excl.length ? D.proposeOwnTargets(this.db, testId, this.ev(testId), excl) : proposal;
     const vf = localDate() + 'T' + localTime() + ':00';
-    for (const [levelId, p] of Object.entries(proposal.levels)) {
+    for (const [levelId, p] of Object.entries(p2.levels)) {
       if (!p.ready) continue;
-      await this.addTarget(D.makeTarget({ testId, lotId: proposal.lot.id, levelId, mean: +p.mean.toPrecision(5), sd: +p.sd.toPrecision(4), source: 'learned', temporary: false, validFrom: vf, by: this.by(), n: p.n, reason: 'Own targets locked in from ' + p.n + ' accepted runs' }), true);
+      const lvOut = (proposal.levels[levelId].outliers || []).map(o => ({ checkId: o.checkId, value: o.value, runDate: o.runDate, kept: !decisions[o.checkId].exclude, reason: String(decisions[o.checkId].reason).trim() }));
+      await this.addTarget(D.makeTarget({ testId, lotId: proposal.lot.id, levelId, mean: +p.mean.toPrecision(5), sd: +p.sd.toPrecision(4), source: 'learned', temporary: false, validFrom: vf, by: this.by(), n: p.n, days: p.days, excluded: lvOut.length ? lvOut : null, reason: 'Own targets locked in from ' + p.n + ' accepted runs on ' + p.days + ' days' + (lvOut.filter(x => !x.kept).length ? ' (' + lvOut.filter(x => !x.kept).length + ' outlier left out)' : '') }), true);
     }
+    this.emit();
+  },
+  /**
+   * Crossover (Stage A #2): switch from the old lot to the new lot that ran next to it. choice per test:
+   * { levels: { levelId: { mean, sd, source: 'crossover'|'keep' } } }. The old lot is retired once none of its tests uses it.
+   */
+  async switchCrossover(xlotId, perTest, reason) {
+    const xlot = this.lot(xlotId);
+    if (!xlot || xlot.status !== 'crossover') throw new Error('This lot is not in crossover.');
+    const vf = localDate() + 'T' + localTime() + ':00';
+    const old = xlot.crossoverOf ? this.lot(xlot.crossoverOf) : null;
+    await this._freezeRulesForLot(xlot);
+    for (const [testId, x] of Object.entries(perTest || {})) for (const [levelId, v] of Object.entries(x.levels || {})) {
+      if (v.source !== 'crossover' || !(v.sd > 0) || !isFinite(v.mean)) continue;
+      await this.addTarget(D.makeTarget({ testId, lotId: xlot.id, levelId, mean: +Number(v.mean).toPrecision(5), sd: +Number(v.sd).toPrecision(4), source: 'crossover', temporary: true, validFrom: vf, by: this.by(), n: v.n, reason: 'From ' + v.n + ' crossover runs next to lot ' + (old ? old.lotNo : '') + (reason ? ' – ' + reason : '') }), true);
+    }
+    await this._saveLot(Object.assign({}, xlot, { status: 'active', crossoverFrom: xlot.openedAt, openedAt: localDate(), switchedAt: nowStamp(), switchedBy: this.by() }), true, xlot);
+    if (old && old.status !== 'retired' && (old.testIds || []).every(id => (xlot.testIds || []).includes(id))) await this._saveLot(Object.assign({}, old, { status: 'retired', retiredAt: localDate() }), true, old);
+    await this._audit('crossover', 'lot', xlot.id, null, { from: old ? old.id : null, tests: Object.keys(perTest || {}) }, 'Switched to lot ' + (xlot.lotNo || '') + ' after the crossover' + (old ? ' (lot ' + (old.lotNo || '') + ' retired)' : ''));
     this.emit();
   },
 
@@ -371,7 +414,9 @@ export const R = {
 
   /* ---------- fixes ---------- */
   async startFix(stopCheckId) {
-    const ex = this.fixForStop(stopCheckId); if (ex) return ex;
+    const ex = this.fixForStop(stopCheckId) || D.fixCovering(this.db, stopCheckId); if (ex) return ex;
+    // a later Stop of the same ongoing problem joins the first Stop's fix (Stage A #8)
+    const head = D.episodeHead(this.db, stopCheckId, this.evs()); if (head !== stopCheckId) return this.startFix(head);
     this._needBy();
     const c = this.check(stopCheckId);
     const f = D.makeFix({ testId: c.testId, stopCheckId });
@@ -382,6 +427,15 @@ export const R = {
   },
   async saveFix(f, summary) {
     this._needBy();
+    const before0 = this.fix(f.id);
+    if (f.status === 'resolved' && !(before0 && before0.status === 'resolved')) {
+      // Stage A #5: a fix closes only with the full record; Stage A #8: the episode's later Stops close with it
+      const miss = D.fixCloseProblems(this.db, f, this.ev(f.testId));
+      if (miss.length) { const e = new Error('Before closing, add: ' + miss.join('; ') + '.'); e.code = 'fix-incomplete'; throw e; }
+      if (this.cloud && !this.sandbox && !this.canManage()) { const e = new Error('Only a supervisor or admin can authorise testing to resume and close the fix.'); e.code = 'fix-authorise'; throw e; }
+      const it = D.openStops(this.db, this.evs()).find(s => s.check.id === f.stopCheckId);
+      f.episodeCheckIds = it ? it.also.map(c => c.id) : (f.episodeCheckIds || []);
+    }
     if (f.status === 'resolved' && !f.closedBy) f.closedBy = this.by();
     const b = this.fix(f.id); await this._put('fixes', f); await this._audit('update', 'fix', f.id, b, f, summary || 'Fix updated'); if (f.status === 'resolved') this.milestone('first_fix'); this.emit(); return f; },
 

@@ -65,12 +65,12 @@ function page(month, rv, fmt, ro) {
   const cfg = RV.reviewFlags(R.lab);
   const prog = RV.reviewProgress(rv, cards);
   const flagged = cards.filter(c => c.flagged);
-  const flaggedDone = flagged.filter(c => (notes[c.test.id] || {}).ok).length;
+  const flaggedDone = flagged.filter(c => RV.isReviewed(c, notes[c.test.id])).length;   // flagged: tick + note (Stage A #10)
   const ch = RV.lotTargetChanges(R.db, month);
   const c = ov.counts;
   const pm = monthShort(RV.prevMonth(month)).slice(0, 3), cm = monthShort(month).slice(0, 3);
   const sorted = cards.slice().sort((a, b) => (b.flagged - a.flagged) || (b.stops - a.stops));
-  const list = ui.filter === 'todo' ? sorted.filter(x => !(notes[x.test.id] || {}).ok) : ui.filter === 'all' ? cards.slice() : sorted;
+  const list = ui.filter === 'todo' ? sorted.filter(x => !RV.isReviewed(x, notes[x.test.id])) : ui.filter === 'all' ? cards.slice() : sorted;
   const kpi = (l, v, extra, cls, icon) => `<div class="kpi static ${cls || ''}"><span class="l">${icon ? I(icon, 'sm') : ''}${l}</span><span class="v">${v}${extra || ''}</span></div>`;
   const kpis = `<div class="kpis pg-stats rv-kpis" role="group" aria-label="${esc(monthName(month))} at a glance">
     ${kpi('QC ' + esc(ov.unit), ov.of ? ov.done : '–', ov.of ? ` <small>of ${ov.of}</small><span class="bar" aria-hidden="true"><i style="width:${ov.pct || 0}%"></i></span>` : '')}
@@ -79,29 +79,29 @@ function page(month, rv, fmt, ro) {
     ${kpi('Warnings', c.warn, '', c.warn ? 'warn' : '', 'triangle')}
     ${kpi('Lot / target changes', ch.length)}</div>`;
   const row = x => {
-    const n = notes[x.test.id] || {}, ok = !!n.ok, open = !!ui.open[x.test.id];
+    const n = notes[x.test.id] || {}, ok = RV.isReviewed(x, n), open = !!ui.open[x.test.id];
     const stopsOpen = ov.openItems.filter(o => o.testId === x.test.id).length;
     return `<tr class="rc ${x.flagged ? 'flagged' : ''} ${ok ? 'ok' : ''}" data-t="${esc(x.test.id)}">
       <td class="rvck">${ro ? (ok ? I('check', 'sm') : '') : `<input type="checkbox" class="rvchk" data-ok="${esc(x.test.id)}" ${ok ? 'checked' : ''} aria-label="Reviewed: ${esc(x.test.name)}">`}</td>
       <td class="tname"><b>${esc(x.test.name)}</b><small>${esc(x.machine)}${x.unit ? ' · ' + esc(x.unit) : ''}</small>${x.flags.map(f => `<span class="rc-flag">${I('triangle', 'xs')}${esc(f.text)}</span>`).join('')}${n.note && !open ? `<span class="rc-note">${I('note', 'xs')}${esc(n.note)}</span>` : ''}</td>
       <td class="n">${x.n}</td>
-      <td class="cvc">${x.levels.map(lv => `<span class="cvl"><span class="lvn">L${lv.idx + 1}</span> ${isFinite(lv.cv) ? lv.cv.toFixed(1) + '%' : '–'} <span class="muted">(${isFinite(lv.prev.cv) ? lv.prev.cv.toFixed(1) + '%' : '–'})</span>${arrowHtml(RV.cvArrow(lv.cvChange, cfg))}</span>`).join('')}</td>
+      <td class="cvc">${x.levels.map(lv => `<span class="cvl"><span class="lvn">L${lv.idx + 1}</span> ${isFinite(lv.cv) ? lv.cv.toFixed(1) + '%' : '–'} <span class="muted">(${isFinite(lv.prev.cv) ? lv.prev.cv.toFixed(1) + '%' : '–'})</span>${arrowHtml(RV.cvArrow(lv.cvChange, cfg))}${isFinite(lv.targetCv) ? `<span class="muted tcv" title="CV of the SD your limits are built on"> · limits ${lv.targetCv.toFixed(1)}%</span>` : ''}</span>`).join('')}</td>
       <td class="rvstops">${x.stops ? `<b>${x.stops}</b> ${stopsOpen ? `<span class="v-s">${stopsOpen} open</span>` : '<span class="muted">resolved</span>'}` : '<span class="muted">0</span>'}</td>
       <td class="act"><button type="button" class="btn ghost sm" data-expand="${esc(x.test.id)}" aria-expanded="${open}" aria-controls="rx-${esc(x.test.id)}">${open ? 'Hide' : 'Chart'}</button></td></tr>
       ${open ? `<tr class="expand" id="rx-${esc(x.test.id)}"><td colspan="6"><div class="mini2 rc-ch" style="grid-template-columns:repeat(${Math.max(1, x.levels.length)},1fr)">${x.levels.map(lv => `<figure class="mc"><figcaption>${esc(lv.name)} · ${esc(monthName(month).split(' ')[0])}</figcaption>${ljSvg({ W: 300, H: 96, compact: true, zr: 3.7, inset: 4, pts: lv.pts, aria: x.test.name + ' ' + lv.name })}</figure>`).join('')}</div>
-        ${ro ? (n.note ? `<p class="rc-note">${esc(n.note)}</p>` : '') : `<div class="note-row rc-edit"><label class="sr" for="nt-${esc(x.test.id)}">Review note for ${esc(x.test.name)}</label><input class="inp" id="nt-${esc(x.test.id)}" maxlength="1000" placeholder="Add a review note (optional) – e.g. CV up after noisy vials mid-month" value="${esc(n.note || '')}"><button type="button" class="btn sec" data-notesave="${esc(x.test.id)}">Save note</button><button type="button" class="btn pri" data-fine="${esc(x.test.id)}">${I('check-circle', 'sm')}Looks fine</button></div>`}</td></tr>` : ''}`;
+        ${ro ? (n.note ? `<p class="rc-note">${esc(n.note)}</p>` : '') : `<div class="note-row rc-edit"><label class="sr" for="nt-${esc(x.test.id)}">Review note for ${esc(x.test.name)}</label><input class="inp" id="nt-${esc(x.test.id)}" maxlength="1000" placeholder="${x.flagged ? 'Note required for a flagged test' : 'Add a review note (optional)'} – e.g. CV up after noisy vials mid-month" value="${esc(n.note || '')}"><button type="button" class="btn sec" data-notesave="${esc(x.test.id)}">Save note</button><button type="button" class="btn pri" data-fine="${esc(x.test.id)}">${I('check-circle', 'sm')}Looks fine</button></div><span class="help" id="nterr-${esc(x.test.id)}" style="color:var(--stop)" hidden></span>`}</td></tr>` : ''}`;
   };
   const testsCard = `<section class="card rv-tests" aria-label="Tests"><div class="card-h rv-tool"><h2>Tests</h2><span class="sub"><b>${prog.done} of ${prog.total} reviewed</b></span>
       <div class="seg r" role="group" aria-label="Show"><button type="button" class="${ui.filter === 'all' ? 'on' : ''}" aria-pressed="${ui.filter === 'all'}" data-filter="all">All</button><button type="button" class="${ui.filter === 'flagged' ? 'on' : ''}" aria-pressed="${ui.filter === 'flagged'}" data-filter="flagged">Flagged first (${flagged.length})</button><button type="button" class="${ui.filter === 'todo' ? 'on' : ''}" aria-pressed="${ui.filter === 'todo'}" data-filter="todo">Not reviewed</button></div></div>
     ${list.length ? `<div class="tscroll"><table class="t rvt"><thead><tr><th class="rvck">Done</th><th>Test</th><th class="n">Results</th><th>CV ${esc(cm)} (${esc(pm)})</th><th>Stops</th><th class="act"><span class="sr">Chart</span></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>` : `<div class="card-b"><div class="note info">${I('check-circle')}<span>Every test is marked as reviewed.</span></div></div>`}
-    <p class="help rv-flaghelp">Flagged when CV rises more than ${cfg.cvUpPct}% on last month or the mean moves more than ${cfg.meanShiftSd} SD. ${R.canManage() ? '<a class="linkbtn" href="#/settings/rules">Change limits</a>' : ''}</p></section>`;
+    <p class="help rv-flaghelp">Flagged when CV rises more than ${cfg.cvUpPct}% on last month, the mean moves more than ${cfg.meanShiftSd} SD, or the month's SD is more than ${cfg.sdHigh}× or less than ${cfg.sdLow}× the SD your limits are built on. A flagged test needs a short note before it counts as reviewed. ${R.canManage() ? '<a class="linkbtn" href="#/settings/rules">Change limits</a>' : ''}</p></section>`;
   const lotsCard = `<section class="card rv-lots" aria-label="Lot and target changes"><div class="card-h"><h2>Lot and target changes</h2><span class="sub">${ch.length}</span></div><div class="card-b">${ch.length ? `<ul class="rv-changes">${ch.map(x => `<li><span class="rv-ci ${x.kind}">${I(x.kind === 'targets' ? 'target' : 'vial', 'sm')}</span><div><b>${esc(fmtDate(x.date, fmt))}</b> · ${esc(x.text)}${x.kind !== 'targets' && x.tests && x.tests.length ? `<div class="help">${esc(x.tests.join(', '))}</div>` : ''}
       ${x.kind === 'targets' ? `<ul class="rv-ev">${x.levels.map(l => `<li><b>${esc(l.name)}</b>: ${esc(l.evidence)}</li>`).join('')}</ul>${x.reason ? `<div class="help">Reason: ${esc(x.reason)}${x.by ? ' · by ' + esc(x.by) : ''}</div>` : x.by ? `<div class="help">by ${esc(x.by)}</div>` : ''}` : ''}</div></li>`).join('')}</ul>` : `<p class="muted">The control lots and targets stayed the same in ${esc(monthName(month))}.</p>`}</div></section>`;
   const ovCard = `<section class="card rv-ov" aria-label="Stops and lab days"><div class="card-h"><h2>Stops and lab days</h2></div><div class="card-b">
       ${ov.openItems.length ? `<h3 class="rv-h3">Open Stops</h3>${openList(ov.openItems, fmt, month)}` : `<p class="muted">No open Stops. Every rejected run of ${esc(monthName(month))} has a resolved fix.</p>`}
       ${ov.carriedIn.length ? `<h3 class="rv-h3">Carried in from ${esc(monthName(RV.prevMonth(month)))}</h3><ul class="ckl">${ov.carriedIn.map(o => `<li>${I(o.nowStatus === 'open' ? 'octagon' : 'wrench', 'sm')}<span><b>${esc(o.testName)}</b> – Stop ${esc(fmtDate(o.runDate, fmt))}: ${o.nowStatus === 'resolved' ? 'resolved ' + esc(fmtDate(dayOf(o.closedAt), fmt)) : o.nowStatus === 'cleared' ? 'no longer a Stop' : '<b>still open</b>'}</span></li>`).join('')}</ul>` : ''}
       ${ov.missed.length ? `<h3 class="rv-h3">Lab days without complete QC (${ov.missed.length})</h3><ul class="ckl rv-missed">${ov.missed.slice(0, 8).map(m => `<li>${I('calendar-x', 'sm')}<span><b>${esc(fmtDate(m.date, fmt))}</b> – ${esc(m.tests.slice(0, 4).join(', '))}${m.tests.length > 4 ? ' +' + (m.tests.length - 4) : ''}</span></li>`).join('')}</ul>${ov.missed.length > 8 ? `<p class="help">…and ${ov.missed.length - 8} more (all listed in the assessor pack).</p>` : ''}` : ''}
-      <p class="help">Results: ${c.pass} Pass · ${c.warn} Warning · ${c.stop} Stop · ${c.resolved} Resolved${c.learning ? ' · ' + c.learning + ' not checked' : ''}. Only days with scheduled QC count.</p></div></section>`;
+      <p class="help">Results: ${c.pass} Pass · ${c.warn} Warning · ${c.stop} Stop · ${c.resolved} Resolved${c.learning ? ' · ' + c.learning + ' not evaluated (no QC limits)' : ''}. Only days with scheduled QC count.</p></div></section>`;
   return `${kpis}<div class="rv-grid"><div class="rv-left">${testsCard}${ovCard}${lotsCard}</div><aside class="rv-side">${signPanel(month, rv, fmt, ro, { ov, cards, flagged, flaggedDone, ch })}</aside></div>`;
 }
 
@@ -121,7 +121,7 @@ function signPanel(month, rv, fmt, ro, d) {
   const pre = [
     [ov.of && ov.done === ov.of ? 'ok' : 'wn', ov.of ? `QC done on ${ov.done} of ${ov.of} ${esc(ov.unit)}` : 'QC days', ov.missed.length ? `${plural(ov.missed.length, 'lab day')} without complete QC (listed on the left)` : 'Closed days and the weekly day off are left out'],
     [ov.openItems.length ? 'wn' : 'ok', ov.openItems.length ? `${plural(ov.openItems.length, 'open Stop')} will carry into ${esc(monthName(RV.nextMonth(month)).split(' ')[0])}` : 'No open Stops', ov.openItems.length ? ov.openItems.slice(0, 2).map(o => esc(o.testName) + ' · ' + esc(fmtDateShort(o.runDate, fmt))).join(' · ') : 'Every Stop has a resolved fix'],
-    [flaggedOk ? 'ok' : 'todo', flagged.length ? 'Review flagged tests' : 'No flagged tests', flagged.length ? `${flaggedDone} of ${flagged.length} done – required before signing` : 'CV and mean are within your flag limits'],
+    [flaggedOk ? 'ok' : 'todo', flagged.length ? 'Review flagged tests' : 'No flagged tests', flagged.length ? `${flaggedDone} of ${flagged.length} done (note required) – before signing` : 'CV, SD and mean are within your flag limits'],
     ['ok', ch.length ? `${plural(ch.length, 'lot or target change')} documented` : 'No lot or target changes', lots ? 'Listed on the left and in the assessor pack' : 'Every change is also in the audit log'],
   ];
   const icon = k => k === 'ok' ? `<span class="pi ok">${I('check-circle', 'sm')}</span>` : k === 'wn' ? `<span class="pi wn">${I('triangle', 'sm')}</span>` : `<span class="pi todo-ic">${I('clock', 'sm')}</span>`;
@@ -140,7 +140,7 @@ function signPanel(month, rv, fmt, ro, d) {
     ${ro ? '' : `<label class="fl" for="sgCom">Comment <span class="muted" style="font-weight:500">(goes on the report)</span></label><textarea class="inp" id="sgCom" rows="3" maxlength="1000" placeholder="e.g. Urea shift after the reagent lot change is being watched">${esc(ui.comment)}</textarea>
     <label class="agree ${ui.agree ? 'on' : ''}" id="rvAgree"><span class="tick">${I('check')}</span><span>I have reviewed all QC results, Stops and their fixes for ${esc(monthName(month))}.</span></label>
     ${!canSign ? `<div class="note grey" style="margin-bottom:12px">${I('calendar')}<span>You can sign ${esc(monthName(month))} from ${esc(fmtDate(RV.monthEnd(month), fmt))}, its last day. Your review notes are saved until then.</span></div>` : ''}
-    ${!flaggedOk ? `<p class="help rv-need" style="margin-bottom:8px">${I('clock', 'xs')} Tick the ${plural(flagged.length - flaggedDone, 'flagged test')} first (or open it and press "Looks fine").</p>` : ''}
+    ${!flaggedOk ? `<p class="help rv-need" style="margin-bottom:8px">${I('clock', 'xs')} Review the ${plural(flagged.length - flaggedDone, 'flagged test')} first: open it, write a short note and press "Looks fine".</p>` : ''}
     <button class="btn pri lg block" id="rvSign" ${ready ? '' : 'disabled'}>${I('lock')}Sign and lock ${esc(monthName(month).split(' ')[0])}</button>
     <p class="help" style="margin-top:8px;text-align:center">${cloud ? `You will confirm your ${R.user && R.user.providers.includes('password') ? 'password' : 'Google account'}. ` : ''}Nothing is deleted; later edits become amendments.</p>`}</div></section>`;
 }
@@ -214,6 +214,12 @@ function bind(main, ctx, month, rv) {
   const keepFocus = sel => { const f = $(sel, $('#main')); if (f) f.focus(); };
   $$('[data-ok]', main).forEach(b => b.onchange = async () => {
     const id = b.dataset.ok, on = b.checked;
+    const card = testCards(month).find(c => c.test.id === id);
+    const n0 = (draftOf(month).tests || {})[id] || {};
+    if (on && card && card.flagged && !String(n0.note || '').trim()) {
+      // a flagged test is marked reviewed only with a note (Stage A #10)
+      b.checked = false; ui.open[id] = true; rerender(); toast('Write a short note for this flagged test first, then press "Looks fine".', 'err', 5000); keepFocus('#nt-' + CSS.escape(id)); return;
+    }
     await saveDraft(month, d => { const n = d.tests[id] || {}; n.ok = on; n.at = new Date().toISOString(); n.by = R.signerName(); d.tests[id] = n; });
     rerender(); keepFocus(`[data-ok="${CSS.escape(id)}"]`);
   });
@@ -221,6 +227,8 @@ function bind(main, ctx, month, rv) {
   const saveNote = async (id, alsoOk) => {
     const ta = $('#nt-' + CSS.escape(id), main);
     const txt = ta ? ta.value.trim().slice(0, 1000) : '';
+    const card = testCards(month).find(c => c.test.id === id);
+    if (alsoOk && card && card.flagged && !txt) { const e = $('#nterr-' + CSS.escape(id), main); if (e) { e.hidden = false; e.textContent = 'A note is required for a flagged test: say why it is fine or what you did.'; } if (ta) { ta.classList.add('bad'); ta.focus(); } return; }
     await saveDraft(month, d => { const n = d.tests[id] || {}; n.note = txt; if (alsoOk) n.ok = true; n.at = new Date().toISOString(); n.by = R.signerName(); d.tests[id] = n; });
     if (alsoOk) ui.open[id] = false;
     toast(alsoOk ? 'Marked as reviewed' : txt ? 'Note saved' : 'Note removed'); rerender(); keepFocus(`[data-ok="${CSS.escape(id)}"]`);

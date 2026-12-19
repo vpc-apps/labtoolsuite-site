@@ -78,7 +78,8 @@ export const ST = {
   stop: { w: 'Stop', i: 'octagon', c: '#B91C1C' },
   res: { w: 'Resolved', i: 'wrench', c: '#475569' },
   due: { w: 'Due', i: 'clock', c: '#7B8AA0' },
-  learning: { w: 'Learning', i: 'trend', c: '#64748B' },
+  learning: { w: 'Not evaluated', i: 'trend', c: '#64748B' },
+  crossover: { w: 'Crossover', i: 'vial', c: '#64748B' },
   notrun: { w: 'Not run', i: 'ban', c: '#7B8AA0' },
   notdue: { w: 'Not due today', i: 'calendar', c: '#7B8AA0' },
 };
@@ -88,7 +89,7 @@ export function ring(d, t, size = 48, sw = 5, label, color = '#0F766E', track = 
   const r = (size - sw) / 2, c = 2 * Math.PI * r, f = t > 0 ? c * Math.min(1, d / t) : 0;
   return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${d} of ${t}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${sw}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${f} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>${label === ' ' ? '' : `<text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-size="${size * .27}" font-weight="700" fill="#0F172A">${esc(label || d + '/' + t)}</text>`}</svg>`;
 }
-export const learnChip = (n, need) => `<span class="chip learn">${ring(n, need, 18, 3, ' ', '#64748B', '#E2E8F0')}Learning ${n}/${need} – not checked yet</span>`;
+export const learnChip = (n, need) => `<span class="chip learn">${ring(n, need, 18, 3, ' ', '#64748B', '#E2E8F0')}No QC limits yet – not evaluated (${n} run${n === 1 ? '' : 's'})</span>`;
 
 /** Sparkline of the last runs (z-scores) with the latest point shaped by status. */
 export function spark(pts, W = 100, H = 32) {

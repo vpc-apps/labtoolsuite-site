@@ -48,7 +48,7 @@ export function chartCard(testId, levelIdx, f, opts) {
   const cur = lot && lv ? D.targetAt(R.db, testId, lot.id, lv.id, '9999') : null;
   let body;
   if (!s.pts.length) body = `<div class="empty" style="padding:24px"><p>No results in this period yet.</p></div>`;
-  else if (!s.pts.some(p => p.z != null)) body = `<div class="note grey" style="margin:8px 0">${I('trend')}<span><b>Not checked yet – no targets.</b> ${plural(s.pts.length, 'result')} recorded: ${esc(s.pts.slice(-8).map(p => fmtNum(p.value, p.value)).join(', '))}${s.pts.length > 8 ? '…' : ''}. The chart appears once targets exist.</span></div>`;
+  else if (!s.pts.some(p => p.z != null)) body = `<div class="note grey" style="margin:8px 0">${I('trend')}<span><b>Not evaluated – no QC limits for this lot.</b> ${plural(s.pts.length, 'result')} recorded: ${esc(s.pts.slice(-8).map(p => fmtNum(p.value, p.value)).join(', '))}${s.pts.length > 8 ? '…' : ''}. The chart appears once targets exist.</span></div>`;
   else body = `<div class="chhost" id="${key}" data-test="${esc(testId)}" data-lv="${levelIdx}"></div><div class="chnote" id="${key}-note"></div>`;
   const st = s.stats;
   const statLine = s.pts.length ? `<div class="statline"><span>n <b>${st.n}</b></span><span>mean <b>${fmtNum(st.mean, st.mean)}</b></span><span>SD <b>${fmtNum(st.sd, st.mean)}</b></span><span>CV <b>${isFinite(st.cv) ? st.cv.toFixed(1) + '%' : '–'}</b></span>${cur ? `<span>target <b>${fmtNum(cur.mean, cur.mean)} ± ${fmtNum(cur.sd, cur.mean)}</b></span>` : ''}${st.excluded ? `<span class="muted">${st.excluded} rejected left out</span>` : ''}</div>` : '';
@@ -108,7 +108,7 @@ export function mountCards(root) {
           const ruleTxt = p.flags.filter(fl => fl.kind === 'reject').map(fl => D.ruleLabel(fl.rule)).join(', ');
           const fix = R.fixForStop(c.id) || (c.repeatOf ? R.fixForStop(c.repeatOf) : null);
           return `<b>${esc(fmtNum(p.value, p.target ? p.target.mean : p.value))} ${esc(test.unit || '')}</b> · ${esc(fmtDate(c.runDate, fmt))} ${esc(c.runTime || '')}<br>
-            ${p.z != null ? esc(fmtSD(p.z)) + ' from the target' : 'Not checked (no target)'}<br>
+            ${p.z != null ? esc(fmtSD(p.z)) + ' from the target' : 'Not evaluated (no target)'}<br>
             ${p.s === 'stop' ? `<span class="r">Stop · ${esc(ruleTxt)}</span>` : p.s === 'warn' ? 'Warning · 1-2s' : p.z != null ? (p.runStatus === 'stop' ? 'Within limits (run rejected on another level)' : 'Pass') : ''} · ${esc(c.operator || '–')}
             ${c.expiredReason ? '<br><span class="r">Expired lot: ' + esc(c.expiredReason) + '</span>' : ''}${(c.history || []).length ? '<br>Edited (' + (c.history.length) + 'x)' : ''}
             ${p.runStatus === 'stop' || fix ? `<br><a href="#/fix/${esc(fix ? fix.stopCheckId : c.id)}">Fix record ›</a>` : ''}`;

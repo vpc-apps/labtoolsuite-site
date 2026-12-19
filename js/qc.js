@@ -57,9 +57,16 @@
     'no_target': { label: 'No target', kind: 'invalid', text: 'Target mean/SD missing or invalid (SD must be > 0): this result cannot be checked.' },
   };
   const DEFAULT_RULES = ['1_2s', '1_3s', '2_2s', 'R_4s', '4_1s', '10x'];
-  const THREE_LEVEL_RULES = ['1_2s', '1_3s', '2of3_2s', 'R_4s', '3_1s', '6x'];
+  /* 3-level default (Stage A #1, 2026-12-19): 1-3s / 2of3-2s / R-4s / 9x, with the n-in-a-row rules applied within each
+     level only (THREE_LEVEL_OPTIONS). A Monte Carlo on in-control data gives about 2% false Stops, close to the 2-level
+     default (tests/qc.test.js). The old set (3-1s and 6x within each level AND again on the combined sequence) rejected
+     about 10% of good runs; it is kept as THREE_LEVEL_RULES_V1 so runs judged with it keep their verdict. */
+  const THREE_LEVEL_RULES = ['1_2s', '1_3s', '2of3_2s', 'R_4s', '9x'];
+  const THREE_LEVEL_OPTIONS = { acrossLevels: false, pair2: true };
+  const THREE_LEVEL_RULES_V1 = ['1_2s', '1_3s', '2of3_2s', 'R_4s', '3_1s', '6x'];
   const ALL_RULES = ['1_2s', '1_3s', '2_2s', '2of3_2s', 'R_4s', '3_1s', '4_1s', '6x', '9x', '10x'];
 
+  const NONE = new Set();
   function sameSideRun(zs, k, threshold) {
     // true if the last k z-values are all > threshold, or all < -threshold
     if (zs.length < k) return false;
@@ -73,15 +80,18 @@
    * points: [{ run: sortable key (e.g. '2026-12-01#1'), level: 'L1', value: number, mean, sd }]
    *   (mean/sd = the target for that level).
    * options.rules: array of rule ids to apply (default all).
-   * options.acrossLevels: also apply 2_2s / 4_1s / 10x across levels in run order (default true).
+   * options.acrossLevels: also apply 3_1s / 4_1s / 6x / 9x / 10x across levels in run order (default true).
+   * options.pair2: when a run has exactly 2 levels and 2of3_2s is on, both beyond the same 2 SD limit = 2-2s (default false).
+   * Per point (optional, Stage A #9): ruleSet (rule ids that may flag this point), across, pair2 – a run keeps the rules
+   *   it was judged with while the sequences still run over the whole history.
    * Returns the same points (sorted by run, level) with z and flags: [{rule, kind, scope}] and a status:
    *   'reject' | 'warning' | 'ok'. Each run also gets a summary in result.runs.
    */
   function evaluate(points, options) {
     const opt = Object.assign({ rules: DEFAULT_RULES, acrossLevels: true, resetRuns: [] }, options || {});
     const reset = new Set(opt.resetRuns);  // runs after which rule sequences restart (e.g. a corrective action was logged)
-    const on = new Set(opt.rules);
-    const pts = points.map((p, i) => Object.assign({}, p, { _i: i, z: z(p.value, p.mean, p.sd), flags: [] }))
+    const all = new Set(opt.rules);
+    const pts = points.map((p, i) => Object.assign({}, p, { _i: i, z: z(p.value, p.mean, p.sd), flags: [], _on: Array.isArray(p.ruleSet) ? new Set(p.ruleSet) : all }))
       .sort((a, b) => (a.run < b.run ? -1 : a.run > b.run ? 1 : (a.level < b.level ? -1 : a.level > b.level ? 1 : a._i - b._i)));
 
     const add = (p, rule, scope) => {
@@ -91,6 +101,7 @@
     // Single-point rules
     for (const p of pts) {
       if (!isFinite(p.z)) continue;
+      const on = p._on;
       if (on.has('1_3s') && Math.abs(p.z) > 3) add(p, '1_3s', 'point');
       else if (on.has('1_2s') && Math.abs(p.z) > 2) add(p, '1_2s', 'point');
     }
@@ -102,6 +113,7 @@
       const seq = byLevel[lvl], zs = [];
       for (const p of seq) {
         zs.push(p.z);
+        const on = p._on;
         if (on.has('2_2s') && sameSideRun(zs, 2, 2)) add(p, '2_2s', 'within level ' + p.level);
         if (on.has('2of3_2s') && zs.length >= 3) { const l3 = zs.slice(-3); if (l3.filter(x => x > 2).length >= 2 || l3.filter(x => x < -2).length >= 2) if (Math.abs(p.z) > 2) add(p, '2of3_2s', 'within level ' + p.level); }
         if (on.has('3_1s') && sameSideRun(zs, 3, 1)) add(p, '3_1s', 'within level ' + p.level);
@@ -119,10 +131,13 @@
     for (const run of Object.keys(byRun)) {
       const rp = byRun[run].filter(p => isFinite(p.z));
       if (rp.length < 2) continue;
+      const on = rp[0]._on;                                   // one run = one QC check = one rule set
+      const pair2 = rp[0].pair2 != null ? !!rp[0].pair2 : !!opt.pair2;
       const hi = rp.filter(p => p.z > 2), lo = rp.filter(p => p.z < -2);
       if (on.has('R_4s') && hi.length && lo.length) for (const p of hi.concat(lo)) add(p, 'R_4s', 'within run');
       const up = rp.filter(p => p.z > 2), dn = rp.filter(p => p.z < -2);
-      if (on.has('2_2s')) {
+      if (on.has('2_2s') || (pair2 && on.has('2of3_2s') && rp.length === 2)) {
+        // Stage A #7: a 3-level test run with only 2 levels still catches 2-2s across the levels present
         if (up.length >= 2) for (const p of up) add(p, '2_2s', 'across levels in run');
         if (dn.length >= 2) for (const p of dn) add(p, '2_2s', 'across levels in run');
       }
@@ -133,10 +148,11 @@
     }
 
     // Across levels in run order (combined sequence) for 4_1s and 10x
-    if (opt.acrossLevels && Object.keys(byLevel).length > 1) {
+    if (Object.keys(byLevel).length > 1 && (opt.acrossLevels || pts.some(p => p.across === true))) {
       const zs = [];
       pts.forEach((p, i) => {
         zs.push(p.z);
+        const on = (p.across != null ? p.across : opt.acrossLevels) ? p._on : NONE;
         if (on.has('3_1s') && sameSideRun(zs, 3, 1)) add(p, '3_1s', 'across levels');
         if (on.has('4_1s') && sameSideRun(zs, 4, 1)) add(p, '4_1s', 'across levels');
         if (on.has('6x') && sameSideRun(zs, 6, 0)) add(p, '6x', 'across levels');
@@ -149,6 +165,7 @@
 
     for (const p of pts) {
       if (!isFinite(p.z)) add(p, 'no_target', 'point');
+      delete p._on;
       p.status = p.flags.some(f => f.kind === 'reject') ? 'reject' : p.flags.some(f => f.kind === 'invalid') ? 'invalid' : p.flags.length ? 'warning' : 'ok';
       delete p._i;
     }
@@ -185,7 +202,7 @@
     return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
   }
 
-  const api = { stats, limits, z, sigma, biasPct, evaluate, parseCSV, RULES, DEFAULT_RULES, THREE_LEVEL_RULES, ALL_RULES, round };
+  const api = { stats, limits, z, sigma, biasPct, evaluate, parseCSV, RULES, DEFAULT_RULES, THREE_LEVEL_RULES, THREE_LEVEL_OPTIONS, THREE_LEVEL_RULES_V1, ALL_RULES, round };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.QC = api;
 })(typeof window !== 'undefined' ? window : this);

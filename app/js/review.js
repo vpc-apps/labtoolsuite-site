@@ -9,7 +9,7 @@ import { QC } from './engine.js';
 import * as D from './domain.js';
 import { monthOf, monthDates, prevMonth, daysInMonth, addDays, fmtNum, fmtDate, dayOf } from './util.js';
 
-export const REVIEW_FLAG_DEFAULTS = { cvUpPct: 30, meanShiftSd: 1 };
+export const REVIEW_FLAG_DEFAULTS = { cvUpPct: 30, meanShiftSd: 1, sdHigh: 1.5, sdLow: 0.5 };
 export const MIN_N_CV = 5;      // both months need this many accepted values before CVs are compared
 export const MIN_N_MEAN = 3;    // values needed before a mean shift is flagged
 export const CARD_FROM_DAY = 25; // "<Month> review is waiting" appears on Today from this day of the month
@@ -20,8 +20,9 @@ export const monthEnd = month => month + '-' + String(daysInMonth(month)).padSta
 export const nextMonth = month => { const [y, m] = month.split('-').map(Number); return m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0'); };
 export function reviewFlags(lab) {
   const f = (lab && lab.reviewFlags) || {};
-  const cv = Number(f.cvUpPct), ms = Number(f.meanShiftSd);
-  return { cvUpPct: cv > 0 ? cv : REVIEW_FLAG_DEFAULTS.cvUpPct, meanShiftSd: ms > 0 ? ms : REVIEW_FLAG_DEFAULTS.meanShiftSd };
+  const cv = Number(f.cvUpPct), ms = Number(f.meanShiftSd), hi = Number(f.sdHigh), lo = Number(f.sdLow);
+  return { cvUpPct: cv > 0 ? cv : REVIEW_FLAG_DEFAULTS.cvUpPct, meanShiftSd: ms > 0 ? ms : REVIEW_FLAG_DEFAULTS.meanShiftSd,
+    sdHigh: hi > 1 ? hi : REVIEW_FLAG_DEFAULTS.sdHigh, sdLow: lo > 0 && lo < 1 ? lo : REVIEW_FLAG_DEFAULTS.sdLow };
 }
 export const reviewOf = (db, month) => (db.reviews || []).find(r => r.month === month && r.id === month) || null;
 export const isSigned = rv => !!rv && rv.status === 'signed';
@@ -39,7 +40,7 @@ export function reviewMonths(db, today) {
   ms.add(monthOf(today));
   return [...ms].filter(m => m <= monthOf(today)).sort().reverse();
 }
-const hasMonthData = (db, month) => db.checks.some(c => !c.deleted && D.hasValues(c) && monthOf(c.runDate) === month);
+const hasMonthData = (db, month) => db.checks.some(c => !c.deleted && !c.crossover && D.hasValues(c) && monthOf(c.runDate) === month);
 /** A month can be signed once its last day has come (entries made later the same day become amendments). */
 export const canSignMonth = (month, today) => today >= monthEnd(month);
 
@@ -63,7 +64,7 @@ export function reviewReminder(db, today) {
 }
 
 /* ---------------------------------------------------------------- checks of a month */
-const live = c => !c.deleted && D.hasValues(c);
+const live = c => !c.deleted && !c.crossover && D.hasValues(c);
 export function monthChecks(db, testId, month) {
   return db.checks.filter(c => c.testId === testId && live(c) && monthOf(c.runDate) === month).sort(D.cmpChecks);
 }
@@ -106,7 +107,7 @@ export function monthOverview(db, month, today, evs) {
       counts.checks++;
       if (st in counts) counts[st]++;
       if (st === 'stop') {
-        const f = db.fixes.find(x => x.stopCheckId === c.id) || (c.repeatOf ? db.fixes.find(x => x.stopCheckId === c.repeatOf) : null);
+        const f = D.fixCovering(db, c.id) || (c.repeatOf ? db.fixes.find(x => x.stopCheckId === c.repeatOf) : null);
         if (f && f.status === 'resolved' && !c.repeatOf) counts.resolved++;
       }
     }
@@ -161,7 +162,7 @@ export function signerIsMainOperator(db, month, initials) {
  * the most results in the set (a CV over two lots would mix two different control materials; ties → the later lot).
  */
 function levelSeries(db, checks, idx, ev) {
-  const pts = [], vals = [], zs = [];
+  const pts = [], vals = [], zs = [], tsd = [];
   let lotId = null, excluded = 0;
   const per = new Map();
   for (const c of checks) { const l = D.byId(db.lots, c.lotId); if (l && l.levels[idx] && typeof c.values[l.levels[idx].id] === 'number') per.set(l.id, (per.get(l.id) || 0) + 1); }
@@ -175,11 +176,13 @@ function levelSeries(db, checks, idx, ev) {
     pts.push({ z: isFinite(z) ? z : null, s: !isFinite(z) ? 'learning' : fl.some(f => f.kind === 'reject') ? 'stop' : fl.length ? 'warn' : 'pass', d: c.runDate, checkId: c.id, v: c.values[lv.id] });
     if (b.status === 'stop') { excluded++; continue; }        // rejected runs are left out of the statistics
     if (isFinite(z)) zs.push(z);
-    if (c.lotId === lotId) vals.push(c.values[lv.id]);
+    if (c.lotId === lotId) { vals.push(c.values[lv.id]); const t = c.targets && c.targets[lv.id]; if (D.validTarget(t)) tsd.push(t); }
   }
   const st = QC.stats(vals);
   const zm = zs.length ? zs.reduce((a, b) => a + b, 0) / zs.length : NaN;
-  return { pts, n: st.n, mean: st.mean, sd: st.sd, cv: st.cv, excluded, lotId, zMean: zm, zN: zs.length };
+  // the SD the limits were built on (the latest target of the month on that lot) – Stage A #10
+  const tg = tsd[tsd.length - 1] || null;
+  return { pts, n: st.n, mean: st.mean, sd: st.sd, cv: st.cv, excluded, lotId, zMean: zm, zN: zs.length, targetSd: tg ? tg.sd : NaN, targetCv: tg && tg.mean ? tg.sd / Math.abs(tg.mean) * 100 : NaN };
 }
 
 /**
@@ -202,7 +205,11 @@ export function testReview(db, testId, month, ev, flagsCfg) {
     if (!a.pts.length) continue;
     const name = D.levelLabel(refLot && refLot.levels[i], i);
     const cvChange = isFinite(a.cv) && isFinite(b.cv) && b.cv > 0 ? (a.cv - b.cv) / b.cv * 100 : null;
-    const lv = { idx: i, name, pts: a.pts, n: a.n, mean: a.mean, sd: a.sd, cv: a.cv, excluded: a.excluded, prev: { n: b.n, mean: b.mean, sd: b.sd, cv: b.cv }, cvChange, zMean: a.zMean, prevZMean: b.zMean, shift: null };
+    const sdRatio = isFinite(a.sd) && a.targetSd > 0 ? a.sd / a.targetSd : null;
+    const lv = { idx: i, name, pts: a.pts, n: a.n, mean: a.mean, sd: a.sd, cv: a.cv, excluded: a.excluded, prev: { n: b.n, mean: b.mean, sd: b.sd, cv: b.cv }, cvChange, zMean: a.zMean, prevZMean: b.zMean, shift: null, targetSd: a.targetSd, targetCv: a.targetCv, sdRatio };
+    // observed SD vs the SD the limits are built on (Stage A #10): limits too tight (> 1.5×) or too wide (< 0.5×)
+    if (sdRatio != null && a.n >= MIN_N_CV && (sdRatio > cfg.sdHigh || sdRatio < cfg.sdLow))
+      flags.push({ kind: 'sd', idx: i, text: `${name}: observed SD ${fmtNum(a.sd, a.mean, true)} is ${sdRatio.toFixed(1)}× the target SD ${fmtNum(a.targetSd, a.mean, true)} (CV ${a.cv.toFixed(1)}% vs ${a.targetCv.toFixed(1)}%) – limits may be too ${sdRatio > 1 ? 'tight' : 'wide'}` });
     if (cvChange != null && a.n >= MIN_N_CV && b.n >= MIN_N_CV && cvChange > cfg.cvUpPct)
       flags.push({ kind: 'cv', idx: i, text: `CV on ${name} up ${Math.round(cvChange)}% (${b.cv.toFixed(1)}% → ${a.cv.toFixed(1)}%)` });
     if (a.zN >= MIN_N_MEAN) {
@@ -249,6 +256,7 @@ export function targetEvidence(t, db) {
       const n = t.n || (String(t.reason || '').match(/from (\d+) accepted/) || [])[1];
       return `Own targets from ${n ? n + ' ' : ''}accepted runs → target ${m}, SD ${s}${temp}`;
     }
+    case 'crossover': return `From ${t.n ? t.n + ' ' : ''}crossover runs next to the old lot → target ${m}, SD ${s}${temp}`;
     case 'copied': return `Copied from the previous lot${(String(t.reason || '').match(/lot (\S+)/) || [])[1] ? ' ' + String(t.reason).match(/lot (\S+)/)[1] : ''} → target ${m}, SD ${s}${temp}`;
     case 'migrated': return `Brought in from the Lab QC beta → target ${m}, SD ${s}`;
     default: return `Entered by hand${t.reason ? ' (' + t.reason + ')' : ''} → target ${m}, SD ${s}${temp}`;
@@ -289,7 +297,7 @@ export function lotTargetChanges(db, month) {
   const KO = { 'lot-new': 0, 'lot-retired': 1, targets: 2 };
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : KO[a.kind] - KO[b.kind]));
 }
-const sourceWord = t => t.provisional ? 'automatic provisional target' : ({ insert: 'from the bottle insert', learned: 'own targets from accepted runs', copied: 'copied from the previous lot', migrated: 'brought in from the beta', manual: 'entered by hand' }[t.source] || t.source);
+const sourceWord = t => t.provisional ? 'automatic provisional target' : ({ insert: 'from the bottle insert', learned: 'own targets from accepted runs', crossover: 'from the crossover runs', copied: 'copied from the previous lot', migrated: 'brought in from the beta', manual: 'entered by hand' }[t.source] || t.source);
 
 /** For each lot used in the month: the targets that applied to its results and how they were set (assessor evidence). */
 export function targetEvidenceForTest(db, testId, month) {
@@ -383,10 +391,16 @@ export function amendmentsFor(db, month, fmt) {
   return recs.concat(found).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
-/** How far the draft review is: tests marked "Looks fine" or with a note. */
+/** Is a test reviewed? A flagged test needs the tick AND a note (Stage A #10); others: the tick or a note. */
+export function isReviewed(card, x) {
+  if (!x) return false;
+  const note = !!String(x.note || '').trim();
+  return card && card.flagged ? !!x.ok && note : !!x.ok || note;
+}
+/** How far the draft review is: tests marked "Looks fine" or with a note (flagged tests: tick + note). */
 export function reviewProgress(rv, cards) {
   const notes = (rv && rv.tests) || {};
-  const done = cards.filter(c => { const x = notes[c.test.id]; return x && (x.ok || String(x.note || '').trim()); });
+  const done = cards.filter(c => isReviewed(c, notes[c.test.id]));
   return { done: done.length, total: cards.length, left: cards.filter(c => !done.includes(c)) };
 }
 

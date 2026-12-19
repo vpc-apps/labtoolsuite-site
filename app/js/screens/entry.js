@@ -44,7 +44,9 @@ export function openTestEntry(ctx, testId, opts) {
   let lot = D.currentLot(db, testId);
   if (!lot) { toast('Set up a control lot for ' + test.name + ' first', 'err'); return; }
   const fmt = R.fmt();
-  const st = { values: {}, tags: new Set(opts.repeatOf ? ['Repeat'] : []), op: R.operator(), back: false, date: localDate(), time: localTime(), note: '', noteOpen: false, expired: '', saved: null, valuesOk: false, beforeOk: false };
+  // Stage A #2: a new lot in crossover is entered next to the current lot (recorded, not judged)
+  const xlot = opts.repeatOf ? null : D.crossoverLot(db, testId);
+  const st = { xvalues: {}, values: {}, tags: new Set(opts.repeatOf ? ['Repeat'] : []), op: R.operator(), back: false, date: localDate(), time: localTime(), note: '', noteOpen: false, expired: '', saved: null, valuesOk: false, beforeOk: false };
   const subFor = () => `${I('cpu', 'sm')}${esc(mach.name)} · ${I('vial', 'sm')}lot ${esc(lot.lotNo || '–')}${lot.expiry ? ' (exp ' + esc(fmtDate(lot.expiry, fmt)) + ')' : ''}`;
   const sub = subFor();
   const sh = openSheet({ kicker: opts.repeatOf ? 'Repeat QC' : 'Enter QC', title: test.name, sub, label: 'Enter QC for ' + test.name, onClose: why => { if (opts.onClose) opts.onClose(st.saved); else if (why !== 'next') backFromEnter(ctx); } });
@@ -59,12 +61,13 @@ export function openTestEntry(ctx, testId, opts) {
     const ops = db.staff.filter(s => s.active !== false);
     const e2 = D.lotExpiry(lot, st.date);
     body.innerHTML = `
-      ${li.state === 'learning' ? `<div class="note grey" style="margin-bottom:12px">${I('trend')}<span><b>${esc(test.name)} is learning its targets (${li.n}/${li.need}).</b> Results are recorded but not checked until there are limits. <button class="linkbtn" data-goto-test>Add the bottle insert range</button></span></div>` : ''}
+      ${li.state === 'learning' ? `<div class="note grey" style="margin-bottom:12px">${I('trend')}<span><b>${esc(test.name)} has no QC limits for this lot – results are not evaluated.</b> Lab QC cannot accept these runs. Use your SOP's interim limits before reporting patients. <button class="linkbtn" data-goto-test>Add the bottle insert range</button></span></div>` : ''}
       ${e2.expired ? `<div class="note stop" style="margin-bottom:12px">${I('triangle')}<div><b>This control lot expired on ${esc(fmtDate(lot.expiry, fmt))}.</b> You can still save – the result will be flagged. Why was an expired lot used?<div class="tags" style="margin-top:8px" id="expR">${D.EXPIRED_REASONS.map(r => `<button class="tag ${st.expired === r ? 'on' : ''}" data-er="${esc(r)}">${esc(r)}</button>`).join('')}</div></div></div>` : e2.soon ? `<div class="note warn" style="margin-bottom:12px">${I('vial')}<span>Lot ${esc(lot.lotNo)} expires in ${plural(e2.daysLeft, 'day')}. Set up the new lot early so you can overlap.</span></div>` : ''}
       ${D.beforeLotStart(lot, st.date) ? `<div class="note warn" style="margin-bottom:12px" data-lotstart>${I('calendar')}<div><b>Lot ${esc(lot.lotNo || '–')} was started on ${esc(fmtDate(D.beforeLotStart(lot, st.date), fmt))}</b>, after this run date. Check the date, or confirm that this lot was already in use then.<div class="tags" style="margin-top:8px"><button type="button" class="tag ${st.beforeOk ? 'on' : ''}" aria-pressed="${st.beforeOk}" data-beforeok>The lot was in use on this date</button></div></div></div>` : ''}
       ${lockNote([st.date]) ? `<div class="note vio" style="margin-bottom:12px" data-locknote>${I('lock')}<span>${esc(lockNote([st.date]))}</span></div>` : ''}
       ${sameDay.length ? `<div class="note info" style="margin-bottom:12px">${I('info')}<span>${plural(sameDay.length, 'QC check')} already entered on ${st.date === localDate() ? 'today' : esc(fmtDate(st.date, fmt))} (${sameDay.map(c => esc(c.runTime || '–')).join(', ')}). Saving adds another check – for example for a second shift or after calibration.</span></div>` : ''}
       <div id="levels">${lot.levels.map((lv, i) => levelBlock(lv, i, tg[lv.id], unit, st.values[lv.id], 'ev-')).join('')}</div>
+      ${xOn() ? `<div class="subh" data-xhead>${I('vial', 'sm')}New lot ${esc(xlot.lotNo || '–')} – crossover <span class="muted" style="font-weight:500">(optional · recorded, not judged: lot ${esc(lot.lotNo || '–')} decides)</span></div><div id="xlevels">${xlot.levels.map((lv, i) => levelBlock(lv, i, D.targetSnapshot(db, testId, xlot, st.date + 'T' + st.time)[lv.id], unit, st.xvalues[lv.id], 'xv-')).join('')}</div>` : ''}
       <div class="row" style="justify-content:space-between;margin:-2px 0 4px"><span class="help">${I('keyboard', 'xs')} Enter moves to the next level · decimal comma OK</span><button class="btn sec sm nextbtn" id="nextLv" type="button">Next ${I('chev-r', 'sm')}</button></div>
       <div class="subh">Tags <span class="muted" style="font-weight:500">(optional)</span></div><div class="tags" role="group" aria-label="Tags">${D.QUICK_TAGS.map(t => `<button type="button" class="tag ${st.tags.has(t) ? 'on' : ''}" aria-pressed="${st.tags.has(t)}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
       <div class="subh">Entered by ${whyLink('operators', '')}</div>
@@ -79,6 +82,8 @@ export function openTestEntry(ctx, testId, opts) {
   }
 
   const levelName = id => levelNamer(lot)(id);
+  function xOn() { return !!xlot && st.date >= String(xlot.openedAt || '').slice(0, 10); }
+  const setVal = (inp, v) => { if (inp.id.startsWith('xv-')) st.xvalues[inp.id.slice(3)] = v; else st.values[inp.id.slice(3)] = v; };
   function draft() {
     return D.makeCheck(db, { id: '__draft__', testId, lotId: lot.id, runDate: st.date, runTime: st.time, values: st.values, operator: st.op, tags: [...st.tags], note: st.note, repeatOf: opts.repeatOf || null, expiredReason: st.expired, enteredAt: new Date().toISOString() });
   }
@@ -106,7 +111,7 @@ export function openTestEntry(ctx, testId, opts) {
     const inputs = $$('.lvinp', body);
     const upd = debounce(update, 60);
     inputs.forEach((inp, i) => {
-      inp.addEventListener('input', () => { const v = inp.value; st.values[inp.id.slice(3)] = v; if (st.valuesOk) { st.valuesOk = false; } const tb = $('#typoBox', body); if (tb) tb.hidden = true; upd(); });
+      inp.addEventListener('input', () => { const v = inp.value; setVal(inp, v); if (st.valuesOk) { st.valuesOk = false; } const tb = $('#typoBox', body); if (tb) tb.hidden = true; upd(); });
       inp.addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); if (i < inputs.length - 1) inputs[i + 1].focus(); else { const sv = $('#saveBtn', body); if (!sv.disabled) save(); } }
       });
@@ -138,7 +143,7 @@ export function openTestEntry(ctx, testId, opts) {
     $('#saveBtn', body).onclick = save;
     setTimeout(() => { if (body.contains(document.activeElement)) return; const f = inputs.find(x => !x.value) || inputs[0]; if (f) f.focus(); }, 60);
   }
-  function keepValues() { $$('.lvinp', body).forEach(inp => { st.values[inp.id.slice(3)] = inp.value; }); }
+  function keepValues() { $$('.lvinp', body).forEach(inp => setVal(inp, inp.value)); }
 
   async function save() {
     keepValues();
@@ -159,12 +164,15 @@ export function openTestEntry(ctx, testId, opts) {
     if (D.beforeLotStart(lot, c.runDate)) { if (!st.beforeOk) return; c.beforeLotStart = D.beforeLotStart(lot, c.runDate); }
     try { R._guard(); } catch (e) { toast(e.message, 'err', 6000); return; }   // a read-only login is told first
     // "Check value – decimal slip?" (FIX_BATCH #6): fix it, or say it is correct (recorded in the audit log)
-    const odd = D.implausibleValues(c, lot, test);
+    // crossover values for the new lot (optional): a separate record linked to this run, never judged
+    const xc = xOn() && Object.values(st.xvalues).some(v => String(v).trim() !== '') ? D.makeCheck(db, { testId, lotId: xlot.id, runDate: st.date, runTime: st.time, values: st.xvalues, operator: st.op, tags: ['Crossover'], crossoverOf: c.id, expiredReason: D.lotExpiry(xlot, st.date).expired ? st.expired : '' }) : null;
+    if (xc && Object.entries(st.xvalues).some(([, v]) => String(v).trim() !== '' && !isFinite(parseNum(v)))) { err.hidden = false; err.textContent = 'Some new-lot values are not numbers. Please check them.'; return; }
+    const odd = D.implausibleValues(c, lot, test).concat(xc ? D.implausibleValues(xc, xlot, test).map(o => Object.assign({ x: true }, o)) : []);
     if (odd.length && !st.valuesOk) { showTypo(odd); return; }
     const am = await amendReasonFor([c.runDate], 'This result');
     if (!am) return;
     $('#saveBtn', body).disabled = true;
-    try { await R.saveCheck(c, false, { amendReason: am.reason, valuesConfirmed: odd.length > 0 && st.valuesOk }); } catch (e) { if (e.code === 'check-value') { $('#saveBtn', body).disabled = false; showTypo(e.odd || odd); return; } toast(friendlyError(e), 'err', 6000); $('#saveBtn', body).disabled = false; return; }
+    try { await R.saveCheck(c, !!xc, { amendReason: am.reason, valuesConfirmed: odd.some(o => !o.x) && st.valuesOk }); if (xc) await R.saveCheck(xc, false, { amendReason: am.reason, valuesConfirmed: odd.some(o => o.x) && st.valuesOk }); } catch (e) { if (e.code === 'check-value') { $('#saveBtn', body).disabled = false; showTypo(e.odd || odd); return; } toast(friendlyError(e), 'err', 6000); $('#saveBtn', body).disabled = false; return; }
     st.saved = c;
     if (opts.onSaved) { opts.onSaved(c); sh.close('next'); return; }
     ctx.render();            // refresh the page behind the sheet (Today, test page…)
@@ -173,10 +181,10 @@ export function openTestEntry(ctx, testId, opts) {
 
   function showTypo(odd) {
     const tb = $('#typoBox', body);
-    tb.innerHTML = `<div class="note stop" role="alert">${I('triangle')}<div><b>Check value – decimal slip?</b><ul>${odd.map(o => `<li>${esc(D.levelLabel(lot.levels[o.idx], o.idx))}: <b>${esc(String(o.value))}</b> ${esc(unit)} is ${esc(o.why)}</li>`).join('')}</ul>
+    tb.innerHTML = `<div class="note stop" role="alert">${I('triangle')}<div><b>Check value – decimal slip?</b><ul>${odd.map(o => `<li>${o.x ? 'New lot – ' : ''}${esc(D.levelLabel((o.x ? xlot : lot).levels[o.idx], o.idx))}: <b>${esc(String(o.value))}</b> ${esc(unit)} is ${esc(o.why)}</li>`).join('')}</ul>
       <div class="row"><button type="button" class="btn pri sm" data-typofix>Fix the value</button><button type="button" class="btn sec sm" data-typook>Value is correct – save</button></div></div></div>`;
     tb.hidden = false;
-    tb.querySelector('[data-typofix]').onclick = () => { tb.hidden = true; const inp = $('#ev-' + CSS.escape(odd[0].levelId), body); if (inp) { inp.focus(); inp.select(); } };
+    tb.querySelector('[data-typofix]').onclick = () => { tb.hidden = true; const inp = $((odd[0].x ? '#xv-' : '#ev-') + CSS.escape(odd[0].levelId), body); if (inp) { inp.focus(); inp.select(); } };
     tb.querySelector('[data-typook]').onclick = () => { st.valuesOk = true; tb.hidden = true; save(); };
     setTimeout(() => { const f = tb.querySelector('[data-typofix]'); if (f) f.focus(); }, 30);
   }
@@ -203,7 +211,7 @@ export function openTestEntry(ctx, testId, opts) {
     else acts = nextBtn;
     const dup = D.duplicateInfo(db, c);
     body.innerHTML = `<div class="verdict ${status} ${status === 'stop' ? 'shake' : ''}" role="status"><div class="vd-ic pop">${icon}</div><div class="vd-w">${esc(vt.word.toUpperCase())}</div>
-      <p class="vd-say">${esc(vt.say)}</p>${vt.why ? `<p class="vd-why">${esc(vt.why)}</p>` : ''}${status !== 'learning' && D.uncheckedLevels(c, lot).length ? `<p class="vd-why"><b>${esc(D.uncheckedLevels(c, lot).join(', '))}: not checked</b> – no target yet (learning).</p>` : ''}<div class="vd-lv">${lvChips}</div>
+      <p class="vd-say">${esc(vt.say)}</p>${vt.why ? `<p class="vd-why">${esc(vt.why)}</p>` : ''}${status !== 'learning' && D.uncheckedLevels(c, lot).length ? `<p class="vd-why"><b>${esc(D.uncheckedLevels(c, lot).join(', '))}: not evaluated</b> – no target yet.</p>` : ''}<div class="vd-lv">${lvChips}</div>
       ${status !== 'stop' && m.progress.total ? `<div class="vd-prog">${ring(m.progress.done, m.progress.total, 28, 3.5, ' ')}${m.progress.done} of ${m.progress.total} done today</div>` : ''}
       <div class="vd-act">${acts}<button class="btn ghost block" data-edit>${I('pen', 'sm')}Correct this result</button></div></div>
       <p class="help" style="margin:14px 0 18px;text-align:center">Saved ${esc(fmtDate(c.runDate, fmt))} ${esc(c.runTime)} by ${esc(c.operator || '–')} · lot ${esc(lot.lotNo || '–')}${c.runDate !== localDate() ? ' · entered today' : ''}${dup.exact ? ' · <span class="duptag">possible duplicate</span>' : ''}${c.expiredReason ? ' · <span class="flagtag">expired lot</span>' : ''}</p>`;

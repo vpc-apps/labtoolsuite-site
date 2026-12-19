@@ -10,7 +10,7 @@ import { amendReasonFor } from '../lock.js';
 import * as RV from '../review.js';
 import { ensureOperator } from './operator.js';
 
-const ORDER_LABEL = { stop: 'Stop', due: 'Due', warn: 'Warning', res: 'Resolved', learning: 'Learning', pass: 'Pass', notrun: 'Not run', notdue: 'Not due today' };
+const ORDER_LABEL = { stop: 'Stop', due: 'Due', warn: 'Warning', res: 'Resolved', learning: 'Not evaluated', pass: 'Pass', notrun: 'Not run', notdue: 'Not due today' };
 
 const view = { filter: 'all' };   // KPI strip filter (Stage 2 #2): all | due | stop | warn
 
@@ -34,7 +34,7 @@ export function render(main, params, ctx) {
     ${hasTests ? `<div class="acts"><button class="btn pri lg hideph" data-enter="" data-tour="enter">${I('plus')}Enter QC</button></div>` : ''}</div>`;
   if (hasTests) {
     html += `<div class="kpis pg-stats" role="group" aria-label="Today at a glance – each number filters the table">
-      ${kpi('all', 'Done today', `${m.progress.done}`, ` <small>of ${plural(m.progress.total, 'test')}</small><span class="bar" aria-hidden="true"><i style="width:${pct(m.progress.done, m.progress.total)}%"></i></span>`, '', '')}
+      ${kpi('all', 'Done today', `${m.progress.done}`, ` <small>of ${plural(m.progress.total, 'test')}</small>${m.progress.unevaluated ? `<small class="unev"> · ${m.progress.unevaluated} not evaluated</small>` : ''}<span class="bar" aria-hidden="true"><i style="width:${pct(m.progress.done, m.progress.total)}%"></i></span>`, '', '')}
       ${kpi('due', 'Due', nDue, '', '', 'clock')}
       ${kpi('stop', 'Open Stops', nStop, '', nStop ? 'stop' : '', 'octagon')}
       ${kpi('warn', 'Warnings today', nWarn, '', nWarn ? 'warn' : '', 'triangle')}
@@ -69,7 +69,7 @@ function stopAlert(m, today, fmt) {
   const worst = lot ? lot.levels.map((lv, i) => ({ lv, i, z: b.z[lv.id], v: s.check.values[lv.id] })).filter(x => isFinite(x.z)).sort((a, c) => Math.abs(c.z) - Math.abs(a.z))[0] : null;
   const others = m.stops.length > 1 ? ` <span class="muted">(+${plural(m.stops.length - 1, 'more Stop')})</span>` : '';
   return `<div class="alert stopban" role="alert"><div class="ai si">${I('octagon', 'lg')}</div><div class="at"><div><b>${esc(s.test.name)} on ${esc(mach.name || '')} is stopped</b>${others} <span class="rule-tag">${esc(rules)}${rules ? ' · ' : ''}${s.check.runDate === today ? '' : esc(fmtDateShort(s.check.runDate, fmt)) + ' '}${esc(s.check.runTime || '')} · ${esc(s.check.operator || '–')}</span></div>
-    <p>${worst ? `${esc(D.levelLabel(worst.lv, worst.i))} was ${esc(fmtNum(worst.v, worst.v))} ${esc(s.test.unit || '')} (${esc(fmtSD(worst.z))}). ` : ''}Hold ${esc(s.test.name)} patient results as your SOP says until the fix is closed.</p></div>
+    <p>${worst ? `${esc(D.levelLabel(worst.lv, worst.i))} was ${esc(fmtNum(worst.v, worst.v))} ${esc(s.test.unit || '')} (${esc(fmtSD(worst.z))}). ` : ''}Hold ${esc(s.test.name)} patient results as your SOP says until the cause is fixed, a repeat is accepted and testing is authorised to resume.</p></div>
     <a class="btn danger" href="#/fix/${esc(s.check.id)}">${s.fix ? 'Continue fix' : 'Start fix'} ${I('chev-r', 'sm')}</a></div>`;
 }
 
@@ -118,7 +118,7 @@ function lvCells(c, nLv) {
     const v = chk ? chk.values[lv.id] : undefined;
     if (typeof v !== 'number') { out += `<td class="n c-l${i + 1}"><span class="empty" aria-label="not entered">—</span></td>`; continue; }
     const z = b.z[lv.id], a = Math.abs(z), cls = !isFinite(z) ? '' : a > 3 ? 's' : a > 2 ? 'w' : '';
-    out += `<td class="n c-l${i + 1}"><span class="val ${cls ? 'v-' + cls : ''}">${esc(fmtNum(v, v))}</span>${isFinite(z) ? `<span class="sd ${cls}">${esc(fmtSD(z))}</span>` : '<span class="sd">not checked</span>'}</td>`;
+    out += `<td class="n c-l${i + 1}"><span class="val ${cls ? 'v-' + cls : ''}">${esc(fmtNum(v, v))}</span>${isFinite(z) ? `<span class="sd ${cls}">${esc(fmtSD(z))}</span>` : '<span class="sd">not evaluated</span>'}</td>`;
   }
   return out;
 }
@@ -131,14 +131,15 @@ function resultCell(c) {
   else if (st === 'warn') rule = '1-2s';
   else if (st === 'res' && c.lastToday) { const st0 = R.db.checks.find(x => x.testId === c.test.id && x.runDate === c.lastToday.runDate && R.ev(c.test.id).byCheck[x.id] && R.ev(c.test.id).byCheck[x.id].status === 'stop'); const b0 = st0 ? R.ev(c.test.id).byCheck[st0.id] : null; rule = b0 ? (b0.rules || []).filter(r => r !== '1_2s').map(D.ruleLabel).join(', ') : ''; }
   const li = c.learning;
-  const ch = st === 'due' && li.state === 'learning' ? chip('due') : st === 'learning' ? chip('learning', 'Learning ' + li.n + '/' + li.need) : chip(st, ORDER_LABEL[st]);
+  const ch = st === 'due' && li.state === 'learning' ? chip('due') : st === 'learning' ? chip('learning', 'Not evaluated') : chip(st, ORDER_LABEL[st]);
   return `<td class="res-c">${ch}${rule ? `<span class="rule-tag">${esc(rule)}</span>` : ''}</td>`;
 }
 function row(c, nLv, today, fmt, first) {
   const t = c.test, st = c.status;
   const flags = [];
   if (c.expiry.expired) flags.push(`<span class="flag s">${I('triangle', 'xs')}lot expired</span>`);
-  if (c.learning.state === 'learning' && st !== 'learning') flags.push(`<span class="flag">learning ${c.learning.n}/${c.learning.need}</span>`);
+  if (c.learning.state === 'learning' && st !== 'learning') flags.push(`<span class="flag">no QC limits – not evaluated</span>`);
+  if (c.crossover) flags.push(`<span class="flag" title="New lot ${esc(c.crossover.lot.lotNo || '')} runs next to the current lot; the current lot decides">crossover lot ${esc(c.crossover.lot.lotNo || '–')} · ${c.crossover.n} run${c.crossover.n === 1 ? '' : 's'}</span>`);
   if (D.scheduleOf(t).type !== 'daily') flags.push(`<span class="flag">${esc(D.scheduleText(t, R.lab))}</span>`);
   let act;
   if (st === 'stop') act = `<a class="btn danger sm" href="#/fix/${esc(c.stopCheck.id)}">${c.stopFix ? 'Continue fix' : 'Start fix'}</a>`;
@@ -163,7 +164,7 @@ function panelRow(g, cards, nLv, today, fmt, first) {
   const act = stopC ? `<a class="btn danger sm" href="#/fix/${esc(stopC.stopCheck.id)}">Start fix: ${esc(stopC.test.name)}</a>` : due.length ? `<a class="btn sec sm" href="#/enter/${esc(g.machine.id)}">Enter</a>` : `<a class="btn ghost sm" href="#/enter/${esc(g.machine.id)}">Open</a>`;
   const worst = order.find(k => counts[k]) || 'due';
   const learn = g.cards.filter(c => c.learning.state === 'learning').sort((a, b) => b.learning.n - a.learning.n);
-  return `<tr class="qrow panelrow is-${worst}" ${first ? 'data-tour="due"' : ''} data-panel="${esc(g.machine.id)}"><td class="tname"><b>${esc(g.machine.name)} panel</b><small>${plural(g.cards.length, 'parameter')} · ${plural(lot ? lot.levels.length : 0, 'level')}</small>${learn.length ? `<span class="flags"><span class="flag">${learn.length > 1 ? learn.length + ' tests learning · most ' : 'learning '}${learn[0].learning.n}/${learn[0].learning.need}</span></span>` : ''}</td>
+  return `<tr class="qrow panelrow is-${worst}" ${first ? 'data-tour="due"' : ''} data-panel="${esc(g.machine.id)}"><td class="tname"><b>${esc(g.machine.name)} panel</b><small>${plural(g.cards.length, 'parameter')} · ${plural(lot ? lot.levels.length : 0, 'level')}</small>${learn.length ? `<span class="flags"><span class="flag">${learn.length > 1 ? learn.length + ' tests' : '1 test'} with no QC limits – not evaluated (${learn[0].learning.n}/${learn[0].learning.need} runs)</span></span>` : ''}</td>
     <td class="n" colspan="${nLv}"><span class="muted">${filled} of ${total} values today</span></td>
     <td class="res-c" colspan="2"><span class="pc-counts">${order.filter(k => counts[k]).map(k => chip(k, counts[k] + ' ' + ORDER_LABEL[k], 'sm')).join('')}</span></td>
     <td class="c-trend"><details class="pc-more"><summary>Show ${g.cards.length}</summary><span class="pc-list">${cards.map(c => `<a class="pc-item ${c.status}" href="${c.status === 'stop' ? '#/fix/' + esc(c.stopCheck.id) : '#/test/' + esc(c.test.id)}">${I(ST[c.status] ? ST[c.status].i : 'clock', 'sm')}<span>${esc(c.test.name)}</span></a>`).join('')}</span></details></td>
@@ -192,7 +193,7 @@ function todo(icon, cls, title, text, link) {
 }
 function attention(m, today, fmt, ban, tech) {
   const db = R.db, out = [];
-  if (ban.rest.includes('stop')) for (const s of m.stops.slice(0, 3)) out.push(todo('octagon', 'stop', `${esc(s.test.name)} is stopped`, `Hold ${esc(s.test.name)} patient results as your SOP says until the fix is closed.`, `<a href="#/fix/${esc(s.check.id)}">${s.fix ? 'Continue fix' : 'Start fix'} →</a>`));
+  if (ban.rest.includes('stop')) for (const s of m.stops.slice(0, 3)) out.push(todo('octagon', 'stop', `${esc(s.test.name)} is stopped`, `Hold ${esc(s.test.name)} patient results as your SOP says until the cause is fixed, a repeat is accepted and testing is authorised to resume.`, `<a href="#/fix/${esc(s.check.id)}">${s.fix ? 'Continue fix' : 'Start fix'} →</a>`));
   if (ban.rest.includes('grace')) { const pl = R.planInfo(); out.push(todo('clock', 'warn', 'The lab\'s plan changed', `Your login becomes read-only on ${esc(fmtDate(pl.graceEndsAt, fmt))} unless the plan changes.`, '')); }
   if (ban.rest.includes('verify') && R.user) out.push(todo('mail', '', 'Confirm your email address', `We sent a link to ${esc(R.user.email)}. Inviting staff and paid plans need a confirmed email.`, `<button type="button" class="linkbtn" data-verify-resend>Send again</button> <button type="button" class="linkbtn" data-verify-check>I have confirmed it</button>`));
   if (!tech) {

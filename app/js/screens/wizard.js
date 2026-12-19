@@ -65,7 +65,7 @@ export function render(main, params, ctx) {
       <div class="wz-mstep"><span>Step <b>${s + 1} of 5</b> · ${STEPS[s]}</span><span>${s < 4 ? 'Next: ' + STEPS[s + 1] : 'Last step'}</span></div>
       <div class="wz-body"><div><span class="eyebrow">Step ${s + 1} of 5</span>${[stepMachine, stepTests, stepControl, stepTargets, stepRules][s]()}</div>
       <aside class="prev" aria-label="Live preview"><div class="cap">${I('eye', 'sm')}Live preview · on Today</div><div class="card ptc" id="ptc">${preview()}</div>
-        ${s === 3 ? `<div class="card tipcard">${I('info')}<span>Insert ranges are wide (they cover many labs). Use them as temporary targets now and lock in your own after 20 runs.</span></div>` : `<div class="card tipcard">${I('info')}<span>Tip: avoid changing the control lot on the same day as a reagent lot.</span></div>`}</aside></div>
+        ${s === 3 ? `<div class="card tipcard">${I('info')}<span>Insert ranges are wide (they cover many labs). Use them as temporary targets now and lock in your own after 20 runs on 10 or more days.</span></div>` : `<div class="card tipcard">${I('info')}<span>Tip: avoid changing the control lot on the same day as a reagent lot.</span></div>`}</aside></div>
       <footer class="wz-foot"><button class="btn sec" id="wzBack" ${s === 0 ? 'disabled' : ''}>${I('chev-l')}Back</button><span class="help" id="wzErr" style="color:var(--stop)"></span>
         <button class="btn pri" id="wzNext">${s < 4 ? 'Continue: ' + STEPS[s + 1] + ' ' + I('chev-r') : I('check') + 'Done – enter today\'s QC'}</button></footer></div>`;
     bind();
@@ -95,6 +95,7 @@ export function render(main, params, ctx) {
     const list = q ? D.TEST_PRESETS.filter(p => p[0].toLowerCase().includes(q)) : D.TOP_TESTS.map(n => D.TEST_PRESETS.find(p => p[0] === n));
     const existing = st.machine.mode === 'existing' ? D.testsOfMachine(R.db, st.machine.id).map(t => t.name.toLowerCase()) : [];
     return `<h1 class="wz-q">Which tests do you run QC for on this machine?</h1><div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span> Choose several at once. Units follow your country (${lab.units === 'SI' ? 'SI' : 'conventional'}) and can be edited.</div>
+      <p class="help wz-quant" data-quant>${I('info', 'xs')} Lab QC is for quantitative tests (numeric results). Qualitative QC (positive/negative controls, dipsticks, titres, blood grouping) is not supported yet.</p>
       <div class="card wzcard"><div class="field"><label for="tSearch">Search tests</label><input class="inp" id="tSearch" value="${esc(st.search)}" placeholder="Type to search, e.g. ALT, TSH, WBC" autocomplete="off"></div>
         <div class="tchips" style="margin-top:12px" role="group" aria-label="Common tests">${list.map(p => `<button class="tchip ${chosen.has(p[0].toLowerCase()) ? 'on' : ''}" aria-pressed="${chosen.has(p[0].toLowerCase())}" data-tn="${esc(p[0])}" ${existing.includes(p[0].toLowerCase()) ? 'disabled title="Already on this machine"' : ''}>${chosen.has(p[0].toLowerCase()) ? I('check', 'sm') : I('plus', 'sm')}${esc(p[0])}</button>`).join('')}
           ${q && !list.some(p => p[0].toLowerCase() === q) ? `<button class="tchip" data-custom>${I('plus', 'sm')}Add “${esc(st.search.trim())}”</button>` : ''}</div>
@@ -118,12 +119,13 @@ export function render(main, params, ctx) {
         ${D.lotExpiredOn(c.expiry, localDate()) ? `<div class="note stop" style="margin-top:12px" id="cExpNote" role="alert">${I('triangle')}<div><b>This lot expired on ${esc(fmtDate(c.expiry, fmt))}.</b> Check the date on the bottle. Results on an expired control are not reliable – use a lot that is in date. If you must set it up anyway, say why (kept in the audit log):<div class="tags" style="margin-top:8px" role="group" aria-label="Reason for an expired lot">${['Expiry date entered wrong – will correct', 'Entering past results only', 'Approved by supervisor'].map(r => `<button type="button" class="tag ${c.expiredReason === r ? 'on' : ''}" aria-pressed="${c.expiredReason === r}" data-expr="${esc(r)}">${esc(r)}</button>`).join('')}</div></div></div>` : ''}
         <div class="field" style="margin-top:16px"><span class="lbl">Levels</span><div class="tchips" role="radiogroup" aria-label="Levels">${D.LEVEL_PRESETS.map(p => `<button class="tchip ${c.preset === p.id ? 'on' : ''}" role="radio" aria-checked="${c.preset === p.id}" data-preset="${p.id}">${esc(p.label)}</button>`).join('')}</div>
           <div class="lvnames">${c.levels.map((n, i) => `<input class="inp" data-lvn="${i}" value="${esc(n)}" aria-label="Level ${i + 1} name">`).join('')}</div>
-          ${c.levels.length >= 3 ? `<span class="help">${I('info', 'xs')} 3 levels: the 3-level rule set (2of3-2s, 3-1s, 6x) is chosen automatically.</span>` : ''}</div></div>` : ''}`;
+          ${c.levels.length >= 3 ? `<span class="help">${I('info', 'xs')} 3 levels: the 3-level rule set (1-3s, 2of3-2s, R-4s, 9x within each level) is chosen automatically.</span>` : ''}</div></div>` : ''}`;
   }
 
   /* ----- step 4: targets ----- */
   function stepTargets() {
     const t = st.targets, lv = levels();
+    if (t.src === 'copy') t.src = 'insert';            // old drafts: "Copy from previous lot" was removed (Stage A #3)
     const card = (id, ic, cls, title, d, dis) => `<button class="choice ${t.src === id ? 'on' : ''}" role="radio" aria-checked="${t.src === id}" data-src="${id}" ${dis ? 'disabled style="opacity:.6"' : ''}><span class="ci ${cls}">${I(ic, 'lg')}</span><span><b>${title}</b><br><span class="d">${d}</span></span><span class="radio"></span></button>`;
     let body = '';
     if (t.src === 'insert') {
@@ -131,19 +133,20 @@ export function render(main, params, ctx) {
       body = `<div class="srchead"><b>From the bottle insert</b><div class="row"><span class="help">The insert range is</span><div class="seg" id="kseg" role="group" aria-label="Insert range width"><button data-k="2" class="${t.k === 2 ? 'on' : ''}">± 2 SD</button><button data-k="3" class="${t.k === 3 ? 'on' : ''}">± 3 SD</button></div></div></div>
         ${detailed ? st.tests.map((x, ti) => lv.map((n, li) => trowDetailed(x, ti, n, li)).join('')).join('') : trowsCompact(lv)}
         <details class="adv paste"><summary><span style="display:inline-flex;gap:8px;align-items:center">${I('clipboard-paste', 'sm')}Paste from the insert or Excel</span>${I('chev-d')}</summary><div><p class="help" style="margin-bottom:8px">One row per test and level, in the order shown above: <code>mean low high</code> (tabs, spaces or semicolons). The mean may be left out: <code>low high</code>.</p><textarea class="inp" id="pasteBox" rows="4" placeholder="100\t94\t106\n250\t238\t262"></textarea><button class="btn sec sm" id="pasteGo" style="margin-top:8px">Fill the rows</button></div></details>
-        <p class="help" style="margin-top:12px">${I('check-circle', 'xs')} Each row is saved as you type. You can finish with some rows empty – those tests start in Learning.</p>`;
+        <p class="help" style="margin-top:12px">${I('check-circle', 'xs')} Each row is saved as you type. Rows left empty have no QC limits: their runs are recorded but not evaluated until you add the insert range.</p>
+        ${haem() ? `<div class="note info" style="margin-top:10px" data-haemnote>${I('info')}<span>Blood-count (haematology) controls have a short shelf life (about 30 to 60 days), so most labs use the assayed bottle-insert values and watch their own CV. Type the insert values for every parameter.</span></div>` : ''}`;
     } else if (t.src === 'learn') {
-      body = `<div class="learnbox"><div>${ring(0, 20, 64, 6, '0/20', '#64748B', '#E2E8F0')}</div><div><b style="font-size:16px">We learn your targets from your own runs</b><p class="muted" style="margin-top:4px">Enter QC as usual. After 20 runs we show “Your own targets are ready – review and lock them in”. Runs are counted, not days, so weekly labs are not stuck for months.</p></div></div>
-        <div class="bigwarn">${I('triangle', 'lg')}<span>Results are recorded but NOT checked until there are limits — add an insert range or previous lot to check from day 1.</span></div>
+      body = `<div class="learnbox"><div>${ring(0, 20, 64, 6, '0/20', '#64748B', '#E2E8F0')}</div><div><b style="font-size:16px">We learn your targets from your own runs</b><p class="muted" style="margin-top:4px">Enter QC as usual. After ${D.ownTargetNeed(R.db).runs} runs on at least ${D.ownTargetNeed(R.db).days} different days we show “Your own targets are ready – review and lock them in”.</p></div></div>
+        <div class="bigwarn">${I('triangle', 'lg')}<span>Until then results are recorded but NOT evaluated: Lab QC cannot accept these runs, so use your SOP's interim limits before reporting patients. Add the insert range to check from day 1.${haem() ? ' Blood-count controls usually expire before 20 runs on 10 days – use the bottle insert.' : ''}</span></div>
         <div class="row" style="margin-top:14px"><button class="btn sec sm" data-sw="insert">${I('file', 'sm')}Add the insert range too</button></div>`;
-    } else {
-      body = `<div class="note grey">${I('info')}<span>Copying targets from a previous lot is for a <b>new lot of a test you already have</b>. Open the test and choose <b>New control lot</b> – it is free on every plan.</span></div><div class="row" style="margin-top:12px"><button class="btn sec sm" data-sw="insert">${I('file', 'sm')}Use the bottle insert instead</button></div>`;
     }
     return `<h1 class="wz-q">Where do your target values come from?</h1>
       <div class="wz-ctx"><span class="chip neutral">${I('cpu')}${esc(machineName())}</span><span class="chip neutral">${I('vial')}lot ${esc(lotNo())}</span>${whyLink('targets', '')}</div>
-      <div class="src" role="radiogroup" aria-label="Target source">${card('insert', 'file', '', 'Bottle insert', 'Type the mean and range printed on the insert. Checks start today.')}${card('learn', 'trend', 'v', 'Learn from my runs', 'Build your own targets from 20 runs.')}${card('copy', 'copy', 'g', 'Copy from previous lot', 'For a new lot of an existing test.')}</div>
+      <div class="src" role="radiogroup" aria-label="Target source">${card('insert', 'file', '', 'Bottle insert (recommended)', 'Type the mean and range printed on the insert. Checks start today.')}${card('learn', 'trend', 'v', 'Learn from my runs', 'Not evaluated until 20 runs on 10 days – use only with interim limits from your SOP.')}</div>
+      <p class="help" style="margin-top:8px">${I('info', 'xs')} A new lot of a test you already have? Open the test and choose <b>New control lot</b>: it runs next to the old lot (crossover) – free on every plan.</p>
       <div class="card srcbody" id="srcBody">${body}</div>`;
   }
+  const haem = () => st.tests.some(t => { const p = D.TEST_PRESETS.find(x => x[0].toLowerCase() === String(t.name || '').toLowerCase()); return p && p[3] === 'Haematology'; });
   const lotNo = () => { if (st.control.reuseLotId) { const l = R.lot(st.control.reuseLotId); return l ? l.lotNo : ''; } return st.control.lotNo || '–'; };
   function trowDetailed(x, ti, n, li) {
     const r = st.targets.rows[rowKey(ti, li)] || {};
@@ -162,7 +165,7 @@ export function render(main, params, ctx) {
     if (!c) return `<span class="help">SD = (high − low) ÷ ${2 * st.targets.k} for a ±${st.targets.k} SD range.</span>`;
     if (!c.ok) return `<div class="wn-note err-note" style="margin:0">${I('triangle', 'sm')}<span>${esc(c.err)}</span></div>`;
     return `<div class="eq">SD = (${fmtNum(c.hi, c.mean)} − ${fmtNum(c.lo, c.mean)}) ÷ ${2 * c.k} = <b>${fmtNum(c.sd, c.mean, true)}</b> ${esc(unit || '')}</div><div class="help">CV = ${fmtNum(c.sd, c.mean, true)} ÷ ${fmtNum(c.mean, c.mean)} × 100 = ${c.cv.toFixed(1)}% · warning line ${fmtNum(c.mean - 2 * c.sd, c.mean)}–${fmtNum(c.mean + 2 * c.sd, c.mean)} · stop line ${fmtNum(c.mean - 3 * c.sd, c.mean)}–${fmtNum(c.mean + 3 * c.sd, c.mean)}</div>
-      <div class="tt">${I('clock', 'xs')}Temporary target from insert – switch to your own targets after 20 runs</div>${c.notes.map(n => `<div class="wn-note">${I('info', 'sm')}<span>${esc(n)}</span></div>`).join('')}`;
+      <div class="tt">${I('clock', 'xs')}Temporary target from insert – switch to your own targets after 20 runs on 10+ days</div>${c.notes.map(n => `<div class="wn-note">${I('info', 'sm')}<span>${esc(n)}</span></div>`).join('')}`;
   }
   const miniChart = c => ljSvg({ W: 300, H: 170, inset: 10, pad: { l: 42, r: 40, t: 10, b: 10 }, mean: c.mean, sd: c.sd, pts: SAMPLE_Z.map(z => ({ z, s: 'pass' })), aria: 'Example chart with these limits' });
 

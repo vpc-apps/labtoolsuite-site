@@ -5,7 +5,9 @@ import { QC } from './engine.js';
 import { uid, localDate, localTime, nowStamp, monthOf, addDays, weekday, weekStart, monthDates, parseNum, parseDate, fmtNum, deepClone, clock, browserTimeZone } from './util.js';
 
 export const SCHEMA = 2;
-export const LEARN_RUNS = 20;          // runs (not days) before own targets can be locked in
+export const LEARN_RUNS = 20;          // runs before own targets can be locked in (default; Settings → Rules can change it)
+export const LEARN_DAYS = 10;          // ... and on at least this many different days (Stage A #6; Westgard: 20 over ≥ 10 days)
+export const LEARN_DAYS_GOOD = 20;     // fewer distinct days than this: a warning (CLSI C24: ideally 20 days)
 export const PROVISIONAL_RUNS = 10;    // runs before a provisional mean is set from the old lot's CV
 export const EXPIRY_WARN_DAYS = 30;
 
@@ -80,7 +82,12 @@ export function makeLab(o) {
 
 /* ============================== lookups ============================== */
 export const byId = (arr, id) => arr.find(x => x.id === id) || null;
-export const liveChecks = (db, testId) => db.checks.filter(c => c.testId === testId && !c.deleted);
+/** QC checks of a test that count (not deleted; crossover results on a new lot are recorded next to them, not judged). */
+export const liveChecks = (db, testId) => db.checks.filter(c => c.testId === testId && !c.deleted && !c.crossover);
+/** Every result on one lot, crossover results included (statistics of a lot, own targets). */
+export const lotChecks = (db, testId, lotId) => db.checks.filter(c => c.testId === testId && c.lotId === lotId && !c.deleted);
+/** Crossover results (new lot run next to the deciding old lot, Stage A #2). */
+export const crossoverChecks = (db, testId, lotId) => db.checks.filter(c => c.testId === testId && c.crossover && !c.deleted && (!lotId || c.lotId === lotId));
 export function lotsForTest(db, testId) { return db.lots.filter(l => (l.testIds || []).includes(testId)).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)); }
 /** The lot that was in use on a date (for back-dated entries); falls back to the current lot. */
 export function lotOnDate(db, testId, date) {
@@ -90,7 +97,10 @@ export function lotOnDate(db, testId, date) {
   const before = ls.filter(l => (l.openedAt || '0000') <= date);
   return before[before.length - 1] || cur;
 }
-export function currentLot(db, testId) { const ls = lotsForTest(db, testId).filter(l => l.status !== 'retired'); return ls[ls.length - 1] || null; }
+/** The lot whose results decide (the newest lot in use). A lot in crossover is never current: the old lot decides. */
+export function currentLot(db, testId) { const ls = lotsForTest(db, testId).filter(l => l.status !== 'retired' && l.status !== 'crossover'); return ls[ls.length - 1] || null; }
+/** A new lot running next to the current one (crossover, Stage A #2), or null. */
+export function crossoverLot(db, testId) { const ls = lotsForTest(db, testId).filter(l => l.status === 'crossover'); return ls[ls.length - 1] || null; }
 export function previousLot(db, testId, lotId) { const ls = lotsForTest(db, testId); const i = ls.findIndex(l => l.id === lotId); return i > 0 ? ls[i - 1] : null; }
 export function testsOfMachine(db, machineId) { return db.tests.filter(t => t.machineId === machineId && !t.archived).sort((a, b) => (a.order || 0) - (b.order || 0)); }
 export function activeTests(db) { return db.tests.filter(t => !t.archived); }
@@ -131,6 +141,36 @@ export function rulesFor(test, nLevels) {
   return rs === 'three' ? QC.THREE_LEVEL_RULES.slice() : QC.DEFAULT_RULES.slice();
 }
 export const ruleLabel = r => (QC.RULES[r] ? QC.RULES[r].label : r);
+/**
+ * The rule set a run is judged with (Stage A #9). Stored on every new QC check as check.ruleSpec, so changing a test's
+ * rules (or the app's defaults) never re-judges runs already entered. v1 = the rules before 19-12-2026 (3-level set with
+ * 3-1s and 6x, also across levels); v2 = the current rules (3-level: 1-3s / 2of3-2s / R-4s / 9x within each level,
+ * and 2-2s across the 2 levels present when a 3-level run has only 2).
+ */
+export const RULESPEC_V = 2;
+export function ruleSpecOf(test, nLevels, v) {
+  test = test || {};
+  const rs = rulesetFor(test, nLevels);
+  if (v === 1) return { v: 1, set: rs, rules: rs === 'custom' ? test.rules.slice() : rs === 'three' ? QC.THREE_LEVEL_RULES_V1.slice() : QC.DEFAULT_RULES.slice(), across: true, pair2: false };
+  const three = rs === 'three' || (rs === 'custom' && nLevels >= 3);
+  return { v: 2, set: rs, rules: rulesFor(test, nLevels), across: !three, pair2: three };
+}
+/** Rule set for a run saved before rule sets were stored: the test's frozen old rules, else its rules with the v1 defaults. */
+export function legacyRuleSpec(test, nLevels) { return (test && test.legacyRuleSpec) || ruleSpecOf(test, nLevels, 1); }
+const sameRules = (a, b) => !!a && !!b && a.set === b.set && a.across === b.across && a.pair2 === b.pair2 && (a.rules || []).join() === (b.rules || []).join();
+/** Rule-set periods of a test, oldest first: [{ from: 'YYYY-MM-DD', spec, n }] (for the test page and reports). */
+export function ruleSetPeriods(db, testId) {
+  const out = [];
+  for (const c of liveChecks(db, testId).filter(hasValues).sort(cmpChecks)) {
+    const sp = c.ruleSpec || legacyRuleSpec(byId(db.tests, testId), (byId(db.lots, c.lotId) || { levels: [] }).levels.length);
+    const last = out[out.length - 1];
+    if (last && sameRules(last.spec, sp)) { last.n++; last.to = c.runDate; } else out.push({ from: c.runDate, to: c.runDate, spec: sp, n: 1 });
+  }
+  return out;
+}
+export const ruleSpecText = sp => sp ? sp.rules.map(ruleLabel).join(', ') + (sp.v === 1 ? ' (rules before 19-12-2026)' : '') : '';
+/** Expected false Stops on good (in-control) runs, from the Monte Carlo in tests/qc.test.js (Stage A #1). */
+export const EXPECTED_FALSE_STOPS = { two: 'about 1.5%', three: 'about 2%', threeV1: 'about 11%' };
 
 /* ============================== targets ============================== */
 /**
@@ -184,6 +224,7 @@ export function makeTarget(o) {
     id: o.id || uid(), testId: o.testId, lotId: o.lotId, levelId: o.levelId, mean: Number(o.mean), sd: Number(o.sd),
     source: o.source || 'manual', temporary: !!o.temporary, insert: o.insert || null, validFrom: o.validFrom || '0000',
     createdAt: o.createdAt || nowStamp(), by: o.by || '', reason: o.reason || '', provisional: !!o.provisional, ref: o.ref != null ? o.ref : null,
+    ...(o.n != null ? { n: o.n } : {}), ...(o.days != null ? { days: o.days } : {}), ...(o.excluded ? { excluded: o.excluded } : {}),
   };
 }
 
@@ -218,9 +259,13 @@ export function makeCheck(db, o) {
     expiredReason: o.expiredReason || '', history: [], deleted: null,
   };
   c.targets = o.targets || targetSnapshot(db, test.id, lot, runStamp(c));
+  c.ruleSpec = o.ruleSpec || ruleSpecOf(test, lot.levels.length, RULESPEC_V);   // the rules this run is judged with (Stage A #9)
+  if (o.crossover || lot.status === 'crossover') { c.crossover = true; if (o.crossoverOf) c.crossoverOf = o.crossoverOf; }
   return c;
 }
 export const hasValues = c => Object.keys(c.values || {}).length > 0;
+/** Was this run judged against limits? (at least one level with a value has a target) – Stage A #4 */
+export const isEvaluated = c => !!c && !c.crossover && Object.keys(c.values || {}).some(k => validTarget(c.targets && c.targets[k]));
 
 /** Edit a saved check: reason required, the old values stay in its history. Returns a new object. */
 export function editCheck(check, changes, reason, by, at) {
@@ -292,25 +337,30 @@ const STATUS_MAP = { ok: 'pass', warning: 'warn', reject: 'stop', invalid: 'lear
 export function evaluateTest(db, testId, opts) {
   opts = opts || {};
   const test = byId(db.tests, testId);
-  let checks = liveChecks(db, testId);
+  let checks = db.checks.filter(c => c.testId === testId && !c.deleted);    // crossover results too (separated below)
   if (opts.draft) checks = checks.filter(c => c.id !== opts.draft.id).concat([opts.draft]);
   checks = checks.slice().sort(cmpChecks);
   const points = [];
   let maxLevels = 0;
   const lotCache = {};
+  // crossover results (a new lot next to the deciding lot) are recorded without a verdict: the old lot decides (Stage A #2)
+  const xs = checks.filter(c => c.crossover);
+  checks = checks.filter(c => !c.crossover);
+  const cur = currentLot(db, testId);
   for (const c of checks) {
     const lot = lotCache[c.lotId] || (lotCache[c.lotId] = byId(db.lots, c.lotId) || (opts.draftLot && opts.draftLot.id === c.lotId ? opts.draftLot : null));
     if (!lot) continue;
     maxLevels = Math.max(maxLevels, lot.levels.length);
+    // each run is judged with the rules stored with it (Stage A #9); older runs with the rules of their time (v1)
+    const sp = c.ruleSpec || legacyRuleSpec(test, cur ? cur.levels.length : lot.levels.length);
     lot.levels.forEach((lv, i) => {
       const v = c.values[lv.id];
       if (typeof v !== 'number' || !isFinite(v)) return;
       const t = c.targets ? c.targets[lv.id] : null;
       if (!validTarget(t)) return;
-      points.push({ run: checkKey(c), level: 'L' + (i + 1), levelKey: 'L' + i, value: v, mean: t.mean, sd: t.sd, checkId: c.id, levelId: lv.id, idx: i });
+      points.push({ run: checkKey(c), level: 'L' + (i + 1), levelKey: 'L' + i, value: v, mean: t.mean, sd: t.sd, checkId: c.id, levelId: lv.id, idx: i, ruleSet: sp.rules, across: sp.across, pair2: sp.pair2 });
     });
   }
-  const cur = currentLot(db, testId);
   const nl = cur ? cur.levels.length : (maxLevels || 2);
   const rules = rulesFor(test || {}, nl);
   const stopIds = new Set(db.fixes.filter(f => f.testId === testId && f.stopCheckId).map(f => f.stopCheckId));
@@ -318,6 +368,7 @@ export function evaluateTest(db, testId, opts) {
   const res = QC.evaluate(points, { rules, resetRuns });
   const byCheck = {};
   for (const c of checks) byCheck[c.id] = { status: hasValues(c) ? 'learning' : 'empty', flags: [], z: {}, rules: [] };
+  for (const c of xs) { const z = {}; for (const [k, v] of Object.entries(c.values || {})) { const t = c.targets && c.targets[k]; if (validTarget(t)) z[k] = QC.z(v, t.mean, t.sd); } byCheck[c.id] = { status: 'crossover', flags: [], z, rules: [] }; }
   for (const p of res.points) {
     const b = byCheck[p.checkId];
     b.z[p.levelId] = p.z;
@@ -337,7 +388,7 @@ export function evaluateTest(db, testId, opts) {
     b.flags.sort((a, b2) => { const ia = REJECT_PRIORITY.indexOf(a.rule), ib = REJECT_PRIORITY.indexOf(b2.rule); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
     b.rules = b.flags.map(f => f.rule);
   }
-  return { checks, byCheck, points: res.points, rules };
+  return { checks, byCheck, points: res.points, rules, crossover: xs };
 }
 
 /** Readable sentence for one rule hit, e.g. "both levels beyond 2 SD on the same side". */
@@ -391,7 +442,8 @@ export function verdictText(status, ctx) {
     return { word: 'Warning', primaryRule: '1_2s', say: 'Outside 2 SD (1-2s). No rejection rule broken – QC accepted; watch the next run.', why: f ? describeRule(f, lname) + '.' : '', headline: T + ' on ' + M };
   }
   if (status === 'pass') return { word: 'Pass', say: 'QC accepted for ' + T + ' (' + M + '). Continue per your lab\'s SOP.', why: '', headline: T };
-  if (status === 'learning') return { word: 'Learning', say: 'Saved. Not checked yet – ' + T + ' has no targets for this lot.', why: ctx.learning ? 'Learning ' + ctx.learning.n + '/' + LEARN_RUNS + '. Add the bottle insert range or copy the previous lot to start checking now.' : '', headline: T };
+  if (status === 'learning') return { word: 'Not evaluated', say: 'Recorded – not evaluated. ' + T + ' has no QC limits for this lot, so this run cannot be accepted. Use your SOP\'s interim limits (bottle insert, or the old lot) before reporting patients.', why: ctx.learning ? 'Runs on this lot: ' + ctx.learning.n + '. Add the bottle insert range to start checking now.' : '', headline: T };
+  if (status === 'crossover') return { word: 'Recorded', say: 'Crossover result recorded for the new lot – not judged. The current lot\'s result decides.', why: '', headline: T };
   return { word: '', say: '', why: '' };
 }
 
@@ -400,7 +452,8 @@ export function previewText(status, flags, levelNameOf, nLevels, learning) {
   if (status === 'stop') { const f = flags.filter(x => x.kind === 'reject')[0]; return 'Stop – ' + describeRule(f, levelNameOf, nLevels) + ' (' + ruleLabel(f.rule) + ')'; }
   if (status === 'warn') { const f = flags.find(x => x.rule === '1_2s'); return 'Warning – ' + describeRule(f, levelNameOf, nLevels) + ' (1-2s); no rejection rule broken'; }
   if (status === 'pass') return 'Pass – no rule broken';
-  if (status === 'learning') return 'Learning – not checked yet' + (learning ? ' (' + learning.n + '/' + LEARN_RUNS + ')' : '');
+  if (status === 'learning') return 'Not evaluated – no QC limits for this lot, this run cannot be accepted' + (learning ? ' (' + learning.n + ' runs on this lot)' : '');
+  if (status === 'crossover') return 'Crossover – recorded for the new lot, not judged';
   return '';
 }
 
@@ -419,40 +472,76 @@ export function zoneOf(z) {
 }
 
 /* ============================== learning + own targets ============================== */
+/** How many runs on how many different days own targets need (lab setting, Stage A #6). */
+export function ownTargetNeed(db) {
+  const o = (db && db.lab && db.lab.ownTargets) || {};
+  const runs = Math.round(Number(o.runs)), days = Math.round(Number(o.days));
+  return { runs: runs >= 10 && runs <= 100 ? runs : LEARN_RUNS, days: days >= 1 && days <= 100 ? days : LEARN_DAYS };
+}
+const distinctDays = checks => new Set(checks.map(c => c.runDate)).size;
 /**
  * Learning state of a test on its current lot.
- * - 'learning': no target for any level → results recorded but not checked ("Learning n/20 – not checked yet").
- * - 'temporary': targets from the insert / old lot / provisional; counts accepted runs toward own targets.
+ * - 'learning': no target for any level → results recorded but NOT evaluated.
+ * - 'temporary': targets from the insert / old lot CV / crossover / provisional; counts accepted runs toward own targets.
  * - 'own': own targets locked in.
- * Counts runs, not days (weekly labs).
+ * Own targets need N runs (default 20) on at least M different days (default 10) – Stage A #6.
  */
 export function learningInfo(db, testId, ev) {
   const lot = currentLot(db, testId);
-  if (!lot) return { state: 'nolot', n: 0, need: LEARN_RUNS };
+  const need = ownTargetNeed(db);
+  if (!lot) return { state: 'nolot', n: 0, need: need.runs, days: 0, needDays: need.days };
   const tg = lot.levels.map(l => targetAt(db, testId, lot.id, l.id, '9999'));
-  const onLot = liveChecks(db, testId).filter(c => c.lotId === lot.id && hasValues(c));
-  if (tg.every(t => !validTarget(t))) return { state: 'learning', n: onLot.length, need: LEARN_RUNS, ready: onLot.length >= LEARN_RUNS, lot };
+  const onLot = lotChecks(db, testId, lot.id).filter(hasValues);
+  if (tg.every(t => !validTarget(t))) { const d = distinctDays(onLot); return { state: 'learning', n: onLot.length, need: need.runs, days: d, needDays: need.days, ready: onLot.length >= need.runs && d >= need.days, lot }; }
   ev = ev || evaluateTest(db, testId);
   const accepted = onLot.filter(c => { const b = ev.byCheck[c.id]; return b && b.status !== 'stop'; });
+  const d = distinctDays(accepted);
   const partial = tg.some(t => !validTarget(t));
-  if (!partial && tg.every(t => !t.temporary)) return { state: 'own', n: accepted.length, need: LEARN_RUNS, lot };
-  return { state: 'temporary', n: accepted.length, need: LEARN_RUNS, ready: accepted.length >= LEARN_RUNS, partial, lot };
+  if (!partial && tg.every(t => !t.temporary)) return { state: 'own', n: accepted.length, need: need.runs, days: d, needDays: need.days, lot };
+  return { state: 'temporary', n: accepted.length, need: need.runs, days: d, needDays: need.days, ready: accepted.length >= need.runs && d >= need.days, partial, lot };
 }
 
-/** Proposed own targets from accepted runs on the current lot (rejected runs left out of the statistics). */
-export function proposeOwnTargets(db, testId, ev) {
+/**
+ * Proposed own targets from accepted runs on the current lot (rejected runs left out; crossover runs on this lot count).
+ * Each level lists the values beyond ±3 SD of the proposed mean (outliers): the person locking in decides keep or leave
+ * out, with a reason (Stage A #6). exclude: check ids to leave out.
+ */
+export function proposeOwnTargets(db, testId, ev, exclude) {
   const lot = currentLot(db, testId);
   if (!lot) return null;
   ev = ev || evaluateTest(db, testId);
-  const onLot = liveChecks(db, testId).filter(c => c.lotId === lot.id && (ev.byCheck[c.id] || {}).status !== 'stop');
+  const need = ownTargetNeed(db);
+  const ex = new Set(exclude || []);
+  const onLot = lotChecks(db, testId, lot.id).filter(c => (ev.byCheck[c.id] || {}).status !== 'stop');
   const out = {};
   for (const lv of lot.levels) {
-    const vals = onLot.map(c => c.values[lv.id]).filter(v => typeof v === 'number' && isFinite(v));
-    const st = QC.stats(vals);
-    out[lv.id] = { n: st.n, mean: st.mean, sd: st.sd, cv: st.cv, ready: st.n >= LEARN_RUNS && st.sd > 0 };
+    const withV = onLot.filter(c => typeof c.values[lv.id] === 'number' && isFinite(c.values[lv.id]));
+    const all = QC.stats(withV.map(c => c.values[lv.id]));
+    const outliers = all.sd > 0 ? withV.filter(c => Math.abs(c.values[lv.id] - all.mean) > 3 * all.sd).map(c => ({ checkId: c.id, value: c.values[lv.id], runDate: c.runDate, runTime: c.runTime || '', z: (c.values[lv.id] - all.mean) / all.sd })) : [];
+    const kept = withV.filter(c => !ex.has(c.id));
+    const st = QC.stats(kept.map(c => c.values[lv.id]));
+    const days = distinctDays(kept);
+    out[lv.id] = { n: st.n, days, mean: st.mean, sd: st.sd, cv: st.cv, outliers, excluded: withV.length - kept.length, ready: st.n >= need.runs && days >= need.days && st.sd > 0, fewDays: days < LEARN_DAYS_GOOD };
   }
-  return { lot, levels: out };
+  return { lot, levels: out, need };
 }
+
+/** Proposed targets for a lot in crossover, from its crossover runs (mean, SD, CV next to the old lot's CV). */
+export function crossoverProposal(db, testId, xlot) {
+  const old = currentLot(db, testId);
+  const xs = crossoverChecks(db, testId, xlot.id).filter(hasValues);
+  const out = {};
+  xlot.levels.forEach((lv, i) => {
+    const vals = xs.map(c => c.values[lv.id]).filter(v => typeof v === 'number' && isFinite(v));
+    const st = QC.stats(vals);
+    const olv = old && old.levels[i];
+    const ot = olv ? targetAt(db, testId, old.id, olv.id, '9999') : null;
+    const cur = targetAt(db, testId, xlot.id, lv.id, '9999');
+    out[lv.id] = { n: st.n, mean: st.mean, sd: st.sd, cv: st.cv, oldCv: validTarget(ot) ? ot.sd / Math.abs(ot.mean) * 100 : NaN, current: validTarget(cur) ? cur : null };
+  });
+  return { lot: xlot, old, runs: xs.length, days: distinctDays(xs), levels: out };
+}
+export const CROSSOVER_MIN_RUNS = 10;
 
 /** Provisional target from the old lot's CV once 10 runs are in (no target yet for that level). */
 export function provisionalTargets(db, testId) {
@@ -503,18 +592,21 @@ export function dayState(db, test, date) {
   const closed = isLabClosed(db, date);
   const s = scheduleOf(test);
   const checks = liveChecks(db, test.id).filter(c => c.runDate === date && hasValues(c));
+  // runs without QC limits are recorded but NOT evaluated: they never count as "QC done" (Stage A #4)
+  const judged = checks.filter(isEvaluated), unevaluated = checks.length - judged.length;
   const notRun = db.notRun.find(n => n.testId === test.id && n.date === date) || null;
   if (s.type === 'weekly') {
     const ws = weekStart(date), we = addDays(ws, 6);
     const wk = liveChecks(db, test.id).filter(c => c.runDate >= ws && c.runDate <= we && hasValues(c));
+    const wkJ = wk.filter(isEvaluated);
     const wkNr = db.notRun.find(n => n.testId === test.id && n.date >= ws && n.date <= we);
-    return { weekly: true, closed, scheduled: !closed && !(test.createdDate && date < test.createdDate), checks, notRun: notRun || null, slots: 1, done: wk.length > 0 || !!wkNr, doneCount: Math.min(1, wk.length + (wkNr ? 1 : 0)), weekChecks: wk };
+    return { weekly: true, closed, scheduled: !closed && !(test.createdDate && date < test.createdDate), checks, notRun: notRun || null, slots: 1, done: wkJ.length > 0 || !!wkNr, doneCount: Math.min(1, wkJ.length + (wkNr ? 1 : 0)), weekChecks: wk, unevaluated: wk.length - wkJ.length };
   }
   const scheduled = isScheduled(db, test, date);
   const slots = slotsFor(db, test);
-  const nChecks = slots > 1 ? new Set(checks.map((c, i) => c.shift || ('#' + i))).size : checks.length;
+  const nChecks = slots > 1 ? new Set(judged.map((c, i) => c.shift || ('#' + i))).size : judged.length;
   const doneCount = Math.min(slots, nChecks + (notRun ? slots : 0));
-  return { closed, scheduled, checks, notRun, slots, done: !scheduled || doneCount >= slots, doneCount };
+  return { closed, scheduled, checks, notRun, slots, done: !scheduled || doneCount >= slots, doneCount, unevaluated };
 }
 
 /** "QC done on N of M lab days" this month (no streaks). Today counts only once it is done. */
@@ -522,12 +614,14 @@ export function monthDaysStats(db, month, today) {
   const tests = activeTests(db).filter(t => currentLot(db, t.id));
   const daily = tests.filter(t => scheduleOf(t).type !== 'weekly');
   const weekly = tests.filter(t => scheduleOf(t).type === 'weekly');
-  let labDays = 0, doneDays = 0;
+  let labDays = 0, doneDays = 0, unevalDays = 0;
   for (const d of monthDates(month)) {
     if (d > today) break;
     const sched = daily.filter(t => isScheduled(db, t, d));
     if (!sched.length) continue;
-    const allDone = sched.every(t => dayState(db, t, d).done);
+    const sts = sched.map(t => dayState(db, t, d));
+    const allDone = sts.every(x => x.done);
+    if (sts.some(x => x.unevaluated)) unevalDays++;
     if (d === today && !allDone) continue;
     labDays++; if (allDone) doneDays++;
   }
@@ -544,7 +638,7 @@ export function monthDaysStats(db, month, today) {
       weeks++; if (allDone) doneWeeks++;
     }
   }
-  return { labDays, doneDays, weeks, doneWeeks, hasDaily: daily.length > 0, hasWeekly: weekly.length > 0 };
+  return { labDays, doneDays, weeks, doneWeeks, hasDaily: daily.length > 0, hasWeekly: weekly.length > 0, unevalDays };
 }
 
 export function lotExpiry(lot, date) {
@@ -554,23 +648,42 @@ export function lotExpiry(lot, date) {
   return { known: true, expired: days < 0, daysLeft: days, soon: days >= 0 && days <= EXPIRY_WARN_DAYS };
 }
 
-/** Open Stops: rejected checks (as evaluated now) without a resolved fix. */
+/** The fix record that covers a Stop: its own, or the fix of the episode it belongs to (Stage A #8). */
+export function fixCovering(db, checkId) {
+  return db.fixes.find(f => f.stopCheckId === checkId) || db.fixes.find(f => (f.episodeCheckIds || []).includes(checkId)) || null;
+}
+/**
+ * Open Stops: rejected checks (as evaluated now) without a resolved fix.
+ * One ongoing problem = one Stop (Stage A #8): a Stop that follows another open Stop of the same test, with no accepted
+ * run in between and no fix of its own, joins that Stop's episode (item.also) instead of opening a new Stop. When the
+ * fix is closed, the episode's Stops are stored on it (fix.episodeCheckIds) and count as resolved with it.
+ */
 export function openStops(db, evs) {
   const out = [];
   for (const t of db.tests) {
     const ev = (evs && evs[t.id]) || evaluateTest(db, t.id);
+    let episode = null;
     for (const c of ev.checks) {
-      if (ev.byCheck[c.id].status !== 'stop') continue;
-      if (c.repeatOf) {
-        // a rejected repeat belongs to the original Stop's fix record (shown there, not as a new Stop)
-        if (db.fixes.some(f => f.stopCheckId === c.repeatOf)) continue;
-      }
-      const fix = db.fixes.find(f => f.stopCheckId === c.id);
-      if (fix && fix.status === 'resolved') continue;
-      out.push({ check: c, test: t, fix: fix || null, ev: ev.byCheck[c.id] });
+      const st = ev.byCheck[c.id].status;
+      if (st === 'pass' || st === 'warn') { if (!(c.repeatOf && episode && episode.check.id === c.repeatOf)) episode = null; continue; }
+      if (st !== 'stop') continue;
+      // a rejected repeat belongs to the original Stop's fix record (shown there, not as a new Stop)
+      if (c.repeatOf && db.fixes.some(f => f.stopCheckId === c.repeatOf)) continue;
+      if (db.fixes.some(f => (f.episodeCheckIds || []).includes(c.id))) continue;
+      const fix = db.fixes.find(f => f.stopCheckId === c.id) || null;
+      if (fix && fix.status === 'resolved') { episode = null; continue; }
+      if (episode && !fix) { episode.also.push(c); continue; }
+      const item = { check: c, test: t, fix, ev: ev.byCheck[c.id], also: [] };
+      out.push(item); episode = item;
     }
   }
   return out.sort((a, b) => cmpChecks(b.check, a.check));
+}
+/** The first Stop of the open episode a Stop belongs to (or the Stop itself). */
+export function episodeHead(db, checkId, evs) {
+  const c = byId(db.checks, checkId); if (!c) return checkId;
+  const it = openStops(db, evs).find(s => s.test.id === c.testId && (s.check.id === checkId || s.also.some(x => x.id === checkId)));
+  return it ? it.check.id : checkId;
 }
 
 const ORDER = { stop: 0, due: 1, warn: 2, res: 3, learning: 4, pass: 5, notrun: 6, notdue: 7 };
@@ -581,13 +694,13 @@ export function todayModel(db, today, evs) {
   const stops = openStops(db, Object.fromEntries(db.tests.map(t => [t.id, ev(t.id)])));
   const closed = isLabClosed(db, today);
   const groups = [];
-  let total = 0, done = 0;
+  let total = 0, done = 0, unevaluated = 0;
   const machines = db.machines.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
   for (const m of machines) {
     const tests = testsOfMachine(db, m.id);
     if (!tests.length) continue;
     const cards = tests.map(t => testCard(db, t, today, ev(t.id), stops));
-    for (const c of cards) if (c.counts) { total += c.slots; done += c.doneCount; }
+    for (const c of cards) { if (c.counts) { total += c.slots; done += c.doneCount; } if (c.status === 'learning' && c.lastToday) unevaluated++; }
     cards.sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.test.order || 0) - (b.test.order || 0));
     groups.push({ machine: m, cards, panel: tests.length > 6 });
   }
@@ -597,7 +710,7 @@ export function todayModel(db, today, evs) {
     if (e.known && (e.expired || e.soon) && (l.testIds || []).some(id => { const t = byId(db.tests, id); return t && !t.archived && currentLot(db, id) === l; })) lots.push({ lot: l, ...e });
   }
   const ready = activeTests(db).filter(t => { const li = learningInfo(db, t.id, ev(t.id)); return (li.state === 'temporary' && li.ready && !li.partial) || (li.state === 'learning' && li.ready); });
-  return { groups, progress: { done, total }, stops, closed, month: monthDaysStats(db, monthOf(today), today), lotAlerts: lots.sort((a, b) => a.daysLeft - b.daysLeft), ready };
+  return { groups, progress: { done, total, unevaluated }, stops, closed, month: monthDaysStats(db, monthOf(today), today), lotAlerts: lots.sort((a, b) => a.daysLeft - b.daysLeft), ready };
 }
 
 function lastZ(ev, c, lot) {
@@ -620,9 +733,11 @@ export function testCard(db, t, today, ev, stops) {
   const lastAny = all[all.length - 1] || null;
   const exp = lotExpiry(lot, today);
   let status;
-  const resolvedToday = todays.some(c => ev.byCheck[c.id].status === 'stop' && db.fixes.some(f => f.stopCheckId === c.id && f.status === 'resolved'));
+  const resolvedToday = todays.some(c => ev.byCheck[c.id].status === 'stop' && (fixCovering(db, c.id) || {}).status === 'resolved');
+  const xlot = crossoverLot(db, t.id);
   if (stop) status = 'stop';
   else if (ds.notRun && !todays.length) status = 'notrun';
+  else if (todays.length && !todays.some(isEvaluated)) status = 'learning';       // recorded today, not evaluated (Stage A #4)
   else if (ds.scheduled && !ds.done && !ds.closed) status = 'due';
   else if (lastToday || (ds.weekly && ds.weekChecks && ds.weekChecks.length)) {
     const ref = lastToday || ds.weekChecks.slice().sort(cmpChecks).slice(-1)[0];
@@ -634,6 +749,7 @@ export function testCard(db, t, today, ev, stops) {
     test: t, lot, status, learning: li, dayState: ds, stopCheck: stop ? stop.check : null, stopFix: stop ? stop.fix : null,
     lastToday, lastAny, lastStatus: lastAny ? ev.byCheck[lastAny.id].status : null, spark, expiry: exp,
     slots: ds.slots, doneCount: Math.min(ds.doneCount, ds.slots), counts: ds.scheduled && !ds.closed,
+    crossover: xlot ? { lot: xlot, n: crossoverChecks(db, t.id, xlot.id).filter(hasValues).length, today: crossoverChecks(db, t.id, xlot.id).some(c => c.runDate === today) } : null,
   };
 }
 
@@ -662,13 +778,23 @@ export function checklistOrder(type) {
 export function makeFix(o) {
   return {
     id: o.id || uid(), testId: o.testId, stopCheckId: o.stopCheckId, openedAt: o.openedAt || nowStamp(), status: 'open',
-    checklist: {}, other: '', repeatCheckIds: [], patients: { answer: '', retested: false, corrected: false, count: '' },
+    checklist: {}, other: '', repeatCheckIds: [], patients: blankPatients(),
     closedAt: null, closedBy: '', reviewedBy: '', note: '', closedWithoutRepeat: '',
+    cause: '', causeNotFound: false, ruledOut: '', action: '', preventive: '', followUp: false, resume: null, episodeCheckIds: [],
   };
+}
+/** Patient-impact record of a fix (Stage A #5): yes/no, look-back window, re-tests, changed results, corrected reports, who was told. */
+export function blankPatients() { return { answer: '', retested: false, corrected: false, count: '', from: '', to: '', changed: '', reportRef: '', notifiedWho: '', notifiedAt: '' }; }
+/** Fill fields missing on fix records made before Stage A (lazy migration; resolved records are never changed). */
+export function normFix(f) {
+  if (!f) return f;
+  const n = Object.assign({ cause: '', causeNotFound: false, ruledOut: '', action: '', preventive: '', followUp: false, resume: null, episodeCheckIds: [] }, f);
+  n.patients = Object.assign(blankPatients(), f.patients || {});
+  return n;
 }
 export const tickedCount = fix => Object.values(fix.checklist || {}).filter(Boolean).length;
 /** Should we warn "Repeating again without fixing anything rarely helps"? */
-export function blindRepeatWarning(fix) { return tickedCount(fix) === 0; }
+export function blindRepeatWarning(fix) { return tickedCount(fix) === 0 && !String(fix.action || '').trim(); }
 export function fixRepeatState(db, fix, ev) {
   ev = ev || evaluateTest(db, fix.testId);
   const reps = fix.repeatCheckIds.map(id => byId(db.checks, id)).filter(c => c && !c.deleted);
@@ -676,7 +802,43 @@ export function fixRepeatState(db, fix, ev) {
   const accepted = reps.find((c, i) => sts[i] === 'pass' || sts[i] === 'warn') || null;
   return { repeats: reps, statuses: sts, accepted, lastStatus: sts[sts.length - 1] || null };
 }
-export function canCloseFix(db, fix, ev) { return !!fixRepeatState(db, fix, ev).accepted || !!String(fix.closedWithoutRepeat || '').trim(); }
+/**
+ * Look-back window for the patient-impact question: from the last accepted QC run before the Stop to the Stop itself
+ * ('YYYY-MM-DDTHH:MM'). ISO 15189 7.3.7.2 g) / CLIA 493.1282(b)(2): patient results since the last acceptable run.
+ */
+export function lookBackWindow(db, fix, ev) {
+  ev = ev || evaluateTest(db, fix.testId);
+  const stop = byId(db.checks, fix.stopCheckId);
+  if (!stop) return { from: '', to: '' };
+  const lastOk = ev.checks.filter(c => cmpChecks(c, stop) < 0 && ['pass', 'warn'].includes((ev.byCheck[c.id] || {}).status)).slice(-1)[0];
+  return { from: lastOk ? runStamp(lastOk) : '', to: runStamp(stop), lastOk: lastOk || null };
+}
+/**
+ * What is still missing before a fix can be closed (Stage A #5) – [] when it can be closed:
+ * an accepted repeat (or a reason to close without one), the cause (or "not found" + what was ruled out), the action
+ * taken, the patient-impact answer with its look-back window (and, if patients were affected, how many were re-tested
+ * and who was told), and the person who authorised testing to resume.
+ */
+export function fixCloseProblems(db, fix, ev) {
+  const f = normFix(fix), p = f.patients, out = [];
+  if (!fixRepeatState(db, f, ev).accepted && !String(f.closedWithoutRepeat || '').trim()) out.push('an accepted repeat (or the reason to close without one)');
+  if (!(String(f.cause).trim() || (f.causeNotFound && String(f.ruledOut).trim()))) out.push('the cause found (or "cause not found" and what was ruled out)');
+  if (!String(f.action).trim()) out.push('the action taken');
+  if (!p.answer) out.push('the patient-impact answer');
+  else {
+    if (!p.to) out.push('the look-back window');
+    if (p.answer === 'yes' && !String(p.count).trim()) out.push('how many patient results were re-tested');
+    if (p.answer === 'yes' && !String(p.notifiedWho).trim()) out.push('who was told (doctor or ward)');
+  }
+  if (!(f.resume && String(f.resume.by || '').trim())) out.push('who authorised testing to resume');
+  return out;
+}
+export function canCloseFix(db, fix, ev) { return fixCloseProblems(db, fix, ev).length === 0; }
+/** "Old record" may only close an imported / migrated Stop without a repeat (Stage A #5, M3). */
+export function closeWithoutRepeatReasons(stopCheck) {
+  const base = ['Test not run again today', 'Machine under service', 'Test stopped – patients sent to another lab'];
+  return stopCheck && (stopCheck.migrated || stopCheck.importId || (stopCheck.tags || []).includes('Imported')) ? base.concat(['Old record']) : base;
+}
 
 /* ============================== audit ============================== */
 export function auditEntry(action, entity, entityId, before, after, by, summary) {
