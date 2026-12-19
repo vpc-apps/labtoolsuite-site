@@ -2,6 +2,9 @@
 import * as D from './domain.js';
 import { uid, localDate, addDays, weekday, seeded, gaussFrom } from './util.js';
 
+/** Version of the sample data: a sample lab stored in the browser with an older version is rebuilt on the next visit. */
+export const SAMPLE_V = 2;   // 2 = Stage A round 1 (crossover lot change, insert values for blood counts, full fix records)
+
 export function buildSample() {
   const today = localDate();
   const rnd = seeded(20261214), g = gaussFrom(rnd);
@@ -102,8 +105,9 @@ export function buildSample() {
   for (const t of db.tests) { const ev = D.evaluateTest(db, t.id); for (const c of db.checks.filter(x => x.testId === t.id)) c.verdictAtSave = (ev.byCheck[c.id] || {}).status; }
   db.auditLog.push(D.auditEntry('crossover', 'lot', newLot.id, null, null, 'SM', 'Switched to lot 4521 after the crossover (lot 4388 retired)'));
   db.auditLog.push(D.auditEntry('create', 'lab', db.lab.id, null, null, 'Lab QC', 'Sample lab created (practice data)'));
-  db.meta = { flags: { sample: true }, wizardDraft: null };
+  db.meta = { flags: { sample: true, sampleV: SAMPLE_V }, wizardDraft: null };
   const out = { schema: 2, lab: db.lab, meta: db.meta, checks: db.checks, auditLog: db.auditLog };
   for (const c of ['staff', 'machines', 'tests', 'lots', 'targets', 'fixes', 'closedDays', 'notRun', 'reviews', 'amendments']) out[c] = db[c] || [];
   return out;
 }
+buildSample.version = SAMPLE_V;

@@ -591,7 +591,11 @@ export const R = {
   /** /app/?sample=1 without an account: open (or create) the sample lab; nothing is uploaded. */
   async openSample(buildSample) {
     await this._useStore(KEY_SANDBOX);
-    if (!this.store.exists()) await this.store.importAll(buildSample());
+    // a sample lab kept in this browser from an older version is rebuilt, so visitors see the current practice data
+    let stale = false;
+    if (this.store.exists() && buildSample.version) { const m = await this.store.getMeta(); stale = ((m && m.flags) || {}).sampleV !== buildSample.version; }
+    if (stale) await this.store.wipe();
+    if (stale || !this.store.exists()) await this.store.importAll(buildSample());
     this.sandbox = true; this.sampleOnly = true;
     await this.reload();
     return this;

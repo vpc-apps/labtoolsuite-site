@@ -148,10 +148,12 @@ export const ruleLabel = r => (QC.RULES[r] ? QC.RULES[r].label : r);
  * and 2-2s across the 2 levels present when a 3-level run has only 2).
  */
 export const RULESPEC_V = 2;
+// a browser may still hold an older cached engine (site/js/qc.js) for a while after an update: fall back to the literal list
+const THREE_V1 = QC.THREE_LEVEL_RULES_V1 || ['1_2s', '1_3s', '2of3_2s', 'R_4s', '3_1s', '6x'];
 export function ruleSpecOf(test, nLevels, v) {
   test = test || {};
   const rs = rulesetFor(test, nLevels);
-  if (v === 1) return { v: 1, set: rs, rules: rs === 'custom' ? test.rules.slice() : rs === 'three' ? QC.THREE_LEVEL_RULES_V1.slice() : QC.DEFAULT_RULES.slice(), across: true, pair2: false };
+  if (v === 1) return { v: 1, set: rs, rules: rs === 'custom' ? test.rules.slice() : rs === 'three' ? THREE_V1.slice() : QC.DEFAULT_RULES.slice(), across: true, pair2: false };
   const three = rs === 'three' || (rs === 'custom' && nLevels >= 3);
   return { v: 2, set: rs, rules: rulesFor(test, nLevels), across: !three, pair2: three };
 }
